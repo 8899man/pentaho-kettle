@@ -1,5 +1,4 @@
 target/
 *.class
-output/api/
-output/audit/
-output/metadata/
+output/
+pr-link.html
