@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kettle Web 设计器 · 原型</title>
+<style>
+  :root{
+    --bg:#181825; --panel:#202030; --panel2:#262638; --line:#35354a;
+    --text:#d4d4de; --muted:#8b8ba3; --accent:#4a9eff; --accent2:#3b82f6;
+    --ok:#4ec9b0; --warn:#ce9178; --err:#f14c4c;
+    --shadow:0 4px 16px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg);color:var(--text);font-size:13px;overflow:hidden;
+  }
+  button,input,select,textarea{font-family:inherit;font-size:13px;color:var(--text)}
+  button{cursor:pointer}
+  .btn{
+    background:var(--panel2);border:1px solid var(--line);border-radius:6px;
+    padding:6px 12px;transition:.15s;
+  }
+  .btn:hover{background:#303048;border-color:#4a4a66}
+  .btn.primary{background:var(--accent2);border-color:var(--accent2);color:#fff}
+  .btn.primary:hover{background:#2f6fe0}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+
+  /* 顶部工具栏 */
+  header{
+    height:50px;display:flex;align-items:center;gap:8px;padding:0 16px;
+    background:var(--panel);border-bottom:1px solid var(--line);
+  }
+  header .logo{font-weight:700;font-size:15px;color:#fff;margin-right:6px;white-space:nowrap}
+  header .logo span{color:var(--accent)}
+  header .sep{width:1px;height:22px;background:var(--line);margin:0 2px}
+  header .name-input{
+    background:var(--bg);border:1px solid var(--line);border-radius:6px;
+    padding:5px 10px;width:180px;
+  }
+  header .spacer{flex:1}
+  .api-badge{
+    font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px;
+    background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:4px 10px;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+  .dot.on{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+  .dot.off{background:var(--err)}
+
+  /* 主体三栏 */
+  .main{display:flex;height:calc(100% - 50px)}
+  .palette{width:200px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);overflow-y:auto}
+  .inspector{width:320px;flex-shrink:0;background:var(--panel);border-left:1px solid var(--line);overflow-y:auto}
+  .panel-title{
+    font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);
+    padding:12px 14px 8px;font-weight:600;
+  }
+  .palette-item{
+    display:flex;align-items:center;gap:9px;margin:4px 10px;padding:9px 10px;
+    background:var(--panel2);border:1px solid var(--line);border-radius:7px;
+    cursor:grab;transition:.15s;user-select:none;
+  }
+  .palette-item:hover{border-color:var(--accent);transform:translateX(2px)}
+  .palette-item:active{cursor:grabbing}
+  .palette-item .swatch{width:10px;height:26px;border-radius:3px;flex-shrink:0}
+  .palette-item .pi-txt b{display:block;font-size:12px}
+  .palette-item .pi-txt small{color:var(--muted);font-size:10px}
+  .palette-hint{margin:10px 14px;color:var(--muted);font-size:11px;line-height:1.6}
+
+  /* 画布 */
+  .canvas-wrap{flex:1;position:relative;overflow:hidden;background:var(--bg)}
+  .canvas{
+    position:absolute;inset:0;
+    background-image:radial-gradient(circle,#2a2a40 1px,transparent 1px);
+    background-size:20px 20px;
+    transform-origin:0 0;
+  }
+  #edges{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+  #edges path.edge{stroke:#5a6a8a;stroke-width:2;fill:none;pointer-events:stroke;cursor:pointer}
+  #edges path.edge.sel{stroke:var(--accent);stroke-width:3}
+  #edges path.tmp{stroke:var(--accent);stroke-width:2;fill:none;stroke-dasharray:5 4}
+  .node{
+    position:absolute;width:170px;background:var(--panel2);border:1px solid var(--line);
+    border-radius:8px;box-shadow:var(--shadow);user-select:none;
+  }
+  .node.sel{border-color:var(--accent);box-shadow:0 0 0 2px rgba(74,158,255,.3),var(--shadow)}
+  .node-head{
+    padding:8px 10px;border-radius:7px 7px 0 0;cursor:move;
+    display:flex;align-items:center;gap:7px;font-weight:600;font-size:12px;
+  }
+  .node-head .nt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .node-head .del{opacity:.5;font-size:14px;cursor:pointer;padding:0 2px}
+  .node-head .del:hover{opacity:1;color:var(--err)}
+  .node-body{padding:7px 10px;color:var(--muted);font-size:10px;display:flex;justify-content:space-between;align-items:center}
+  .port{
+    position:absolute;width:12px;height:12px;border-radius:50%;
+    background:var(--panel);border:2px solid var(--accent);top:50%;transform:translateY(-50%);
+    cursor:crosshair;z-index:2;
+  }
+  .port.in{left:-7px}
+  .port.out{right:-7px}
+  .port:hover{background:var(--accent)}
+
+  /* 配置面板 */
+  .inspector .empty{padding:24px 16px;color:var(--muted);text-align:center;line-height:1.8}
+  .form{padding:0 14px 20px}
+  .fld{margin-bottom:13px}
+  .fld label{display:block;font-size:11px;color:var(--muted);margin-bottom:5px;font-weight:600}
+  .fld input[type=text],.fld input[type=number],.fld select,.fld textarea{
+    width:100%;background:var(--bg);border:1px solid var(--line);border-radius:5px;
+    padding:6px 8px;outline:none;
+  }
+  .fld input:focus,.fld select:focus,.fld textarea:focus{border-color:var(--accent)}
+  .fld textarea{resize:vertical;min-height:56px;font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.5}
+  .fld .chk{display:flex;align-items:center;gap:7px;cursor:pointer}
+  .fld .chk input{width:auto}
+  .subtable{width:100%;border-collapse:collapse;font-size:11px}
+  .subtable th{color:var(--muted);font-weight:600;text-align:left;padding:3px 2px;font-size:10px}
+  .subtable td{padding:2px;border-top:1px solid var(--line)}
+  .subtable input,.subtable select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:4px}
+  .subtable .rm{color:var(--err);cursor:pointer;text-align:center;width:18px}
+  .mini-btn{font-size:11px;padding:4px 8px;margin-top:6px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;color:var(--accent)}
+  .type-badge{display:inline-block;font-size:10px;padding:2px 7px;border-radius:10px;color:#fff;font-weight:600}
+
+  /* 连接管理弹层 */
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:50}
+  .overlay.show{display:flex}
+  .modal{background:var(--panel);border:1px solid var(--line);border-radius:10px;width:640px;max-width:92vw;box-shadow:var(--shadow)}
+  .modal-h{display:flex;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+  .modal-h b{font-size:14px}
+  .modal-h .x{margin-left:auto;cursor:pointer;color:var(--muted);font-size:18px}
+  .modal-b{padding:16px 18px;max-height:60vh;overflow:auto}
+  .modal-f{padding:12px 18px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px}
+  table.conn{width:100%;border-collapse:collapse;font-size:11px}
+  table.conn th{color:var(--muted);text-align:left;padding:5px 4px;font-size:10px}
+  table.conn td{padding:4px;border-top:1px solid var(--line)}
+  table.conn input,table.conn select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:5px}
+
+  /* 底部控制台 */
+  .console{
+    position:absolute;left:0;right:0;bottom:0;height:0;background:var(--panel);
+    border-top:1px solid var(--line);transition:height .2s;overflow:hidden;z-index:10;
+  }
+  .console.open{height:210px}
+  .console-h{display:flex;align-items:center;padding:7px 14px;border-bottom:1px solid var(--line)}
+  .console-h b{font-size:11px;color:var(--muted)}
+  .console-h .spacer{flex:1}
+  .console-b{padding:10px 14px;height:170px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.6;white-space:pre-wrap;word-break:break-all}
+  .console-b .ok{color:var(--ok)} .console-b .err{color:var(--err)} .console-b .muted{color:var(--muted)}
+
+  /* 缩放控件 */
+  .zoom{position:absolute;right:14px;bottom:14px;display:flex;gap:4px;z-index:5}
+  .zoom button{width:30px;height:30px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;color:var(--text)}
+  .zoom button:hover{border-color:var(--accent)}
+  .zoom .lvl{display:flex;align-items:center;padding:0 8px;font-size:11px;color:var(--muted)}
+
+  .toast{
+    position:fixed;top:62px;left:50%;transform:translateX(-50%) translateY(-10px);
+    padding:9px 18px;border-radius:7px;background:var(--panel2);border:1px solid var(--line);
+    box-shadow:var(--shadow);opacity:0;transition:.25s;z-index:100;pointer-events:none;font-size:12px;
+  }
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .toast.ok{border-color:var(--ok)} .toast.err{border-color:var(--err)}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">⚙ Kettle <span>Web 设计器</span></div>
+  <div class="sep"></div>
+  <input id="transName" class="name-input" value="my_transformation" title="转换名称">
+  <button class="btn" id="btnSample">加载示例</button>
+  <button class="btn" id="btnConn">🔗 连接管理</button>
+  <div class="spacer"></div>
+  <div class="api-badge"><span id="apiDot" class="dot"></span><span id="apiText">未连接</span></div>
+  <button class="btn" id="btnImport">导入 JSON</button>
+  <button class="btn" id="btnExport">导出 JSON</button>
+  <button class="btn primary" id="btnBuild">⚡ 生成 .ktr</button>
+  <input type="file" id="fileInput" accept=".json" style="display:none">
+</header>
+
+<div class="main">
+  <!-- 组件面板 -->
+  <aside class="palette">
+    <div class="panel-title">步骤组件</div>
+    <div id="paletteList"></div>
+    <div class="palette-hint">拖拽组件到画布 · 从节点右侧圆点拖到另一节点左侧圆点连线 · 选中后按 Delete 删除</div>
+  </aside>
+
+  <!-- 画布 -->
+  <div class="canvas-wrap" id="canvasWrap">
+    <div class="canvas" id="canvas">
+      <svg id="edges"><defs>
+        <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto" markerUnits="strokeWidth">
+          <path d="M0,0 L0,6 L7,3 z" fill="#5a6a8a"/>
+        </marker>
+      </defs></svg>
+      <div id="nodes"></div>
+    </div>
+    <div class="zoom">
+      <button id="zoomOut" title="缩小">−</button>
+      <div class="lvl" id="zoomLvl">100%</div>
+      <button id="zoomIn" title="放大">+</button>
+      <button id="zoomFit" title="适应">⤢</button>
+    </div>
+    <div class="console" id="console">
+      <div class="console-h"><b>输出</b><div class="spacer"></div>
+        <button class="btn" id="btnDlXml" style="font-size:11px;padding:3px 8px" disabled>下载 .ktr</button>
+        <button class="btn" id="btnConsoleClose" style="font-size:11px;padding:3px 8px">收起</button>
+      </div>
+      <div class="console-b" id="consoleBody">就绪。</div>
+    </div>
+  </div>
+
+  <!-- 配置面板 -->
+  <aside class="inspector" id="inspector">
+    <div class="panel-title">属性配置</div>
+    <div class="empty">选中画布上的节点<br>即可配置该步骤参数</div>
+  </aside>
+</div>
+
+<!-- 连接管理弹层 -->
+<div class="overlay" id="connOverlay">
+  <div class="modal">
+    <div class="modal-h"><b>数据库连接管理</b><span class="x" id="connClose">×</span></div>
+    <div class="modal-b">
+      <table class="conn">
+        <thead><tr><th style="width:110px">名称</th><th style="width:100px">类型</th><th>主机</th><th style="width:70px">端口</th><th>数据库</th><th style="width:90px">用户</th><th style="width:40px"></th></tr></thead>
+        <tbody id="connRows"></tbody>
+      </table>
+      <button class="mini-btn" id="connAdd">+ 添加连接</button>
+    </div>
+    <div class="modal-f"><button class="btn primary" id="connDone">完成</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ============ 配置 ============
+// 后端默认在 8080。仅当页面本身由 8080 托管时才用相对路径（同源）；
+// 其它情况（file:// 直开、预览面板的临时端口）统一指向 localhost:8080，配合后端 CORS。
+const API_BASE = (location.port === '8080')
+  ? '' : 'http://localhost:8080';
+
+// 每种 step 的配置表单 schema（type 决定渲染方式）
+// 字段 type: text / number / textarea / bool / select-conn / str-array / field-array
+const SCHEMAS = {
+  TableInput: {
+    color:'#4a9eff', label:'表输入', icon:'▤', fields:[
+      {k:'connection', t:'select-conn', label:'数据库连接'},
+      {k:'sql', t:'textarea', label:'SQL 语句', def:'SELECT * FROM table'},
+      {k:'limit', t:'number', label:'行数限制（0=不限）', def:0}
+    ]
+  },
+  CsvInput: {
+    color:'#4ec9b0', label:'CSV 输入', icon:'▦', fields:[
+      {k:'filename', t:'text', label:'文件路径', def:'/data/input.csv'},
+      {k:'delimiter', t:'text', label:'分隔符', def:','},
+      {k:'enclosure', t:'text', label:'引号符', def:'"'},
+      {k:'header', t:'bool', label:'首行为表头', def:true},
+      {k:'encoding', t:'text', label:'编码', def:'UTF-8'},
+      {k:'fields', t:'field-array', label:'字段定义', def:[]}
+    ]
+  },
+  SelectValues: {
+    color:'#ce9178', label:'字段选择', icon:'⋮', fields:[
+      {k:'fields', t:'str-array', label:'保留字段（每行一个）', def:[]}
+    ]
+  },
+  WriteToLog: {
+    color:'#c586c0', label:'写日志', icon:'▷', fields:[
+      {k:'fields', t:'str-array', label:'输出字段（每行一个）', def:[]}
+    ]
+  },
+  TableOutput: {
+    color:'#dcdcaa', label:'表输出', icon:'▥', fields:[
+      {k:'connection', t:'select-conn', label:'数据库连接'},
+      {k:'table', t:'text', label:'目标表', def:'output_table'},
+      {k:'truncate', t:'bool', label:'写入前清空表', def:false},
+      {k:'commitSize', t:'number', label:'提交批量', def:1000},
+      {k:'fieldStream', t:'str-array', label:'流字段（每行一个）', def:[]},
+      {k:'fieldDatabase', t:'str-array', label:'表字段（每行一个）', def:[]}
+    ]
+  }
+};
+const FALLBACK_STEPS = {
+  TableInput:'表输入：从数据库执行 SQL 读取数据',
+  CsvInput:'CSV 输入：读取 CSV 文件',
+  SelectValues:'字段选择：选择/重命名字段',
+  WriteToLog:'写日志：把字段输出到日志',
+  TableOutput:'表输出：写入数据库表'
+};
+
+// ============ 状态 ============
+const state = {
+  name:'my_transformation', connections:[], steps:[], hops:[],
+  selectedNode:null, selectedHop:null, supported:{}, zoom:1, lastXml:null
+};
+let nodeSeq = 0, uidSeq = 0;
+const uid = () => ++uidSeq;
+let dragNode = null, linkFrom = null, tmpLine = null, panning = null;
+
+// ============ DOM ============
+const $ = id => document.getElementById(id);
+const canvas=$('canvas'), nodesEl=$('nodes'), edgesEl=$('edges'), inspector=$('inspector');
+
+// ============ 工具 ============
+function toast(msg, kind=''){
+  const t=$('toast'); t.textContent=msg; t.className='toast show '+kind;
+  clearTimeout(t._t); t._t=setTimeout(()=>t.className='toast',2000);
+}
+function log(html){
+  const b=$('consoleBody'); b.innerHTML=html; $('console').classList.add('open');
+}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function nodeById(id){return state.steps.find(s=>s.id===id);}
+function connOptions(){return state.connections.map(c=>c.name).filter(Boolean);}
+
+// ============ 组件面板 ============
+function renderPalette(){
+  const steps = Object.keys(state.supported);
+  const list=$('paletteList'); list.innerHTML='';
+  steps.forEach(type=>{
+    const sch=SCHEMAS[type]||{color:'#888',label:type,icon:'◆'};
+    const desc=state.supported[type]||'';
+    const el=document.createElement('div');
+    el.className='palette-item'; el.draggable=true;
+    el.innerHTML=`<span class="swatch" style="background:${sch.color}"></span>
+      <span class="pi-txt"><b>${esc(sch.label)} <span style="color:var(--muted);font-weight:400;font-size:10px">${type}</span></b>
+      <small>${esc(desc.split('：')[0])}</small></span>`;
+    el.addEventListener('dragstart',e=>{e.dataTransfer.setData('stepType',type);e.dataTransfer.effectAllowed='copy';});
+    list.appendChild(el);
+  });
+}
+
+// ============ 节点渲染 ============
+function renderNodes(){
+  nodesEl.innerHTML='';
+  state.steps.forEach(s=>{
+    const sch=SCHEMAS[s.type]||{color:'#888',label:s.type,icon:'◆'};
+    const el=document.createElement('div');
+    el.className='node'+(state.selectedNode===s.id?' sel':'');
+    el.style.left=s.x+'px'; el.style.top=s.y+'px'; el.dataset.id=s.id;
+    el.innerHTML=`
+      <div class="node-head" style="background:${sch.color};color:#1a1a24">
+        <span>${sch.icon}</span><span class="nt">${esc(s.name)}</span><span class="del" title="删除">×</span>
+      </div>
+      <div class="node-body"><span>in</span><span style="font-size:9px;opacity:.7">${s.type}</span><span>out</span></div>
+      <div class="port in" data-port="in"></div><div class="port out" data-port="out"></div>`;
+    // 节点头拖动
+    const head=el.querySelector('.node-head');
+    head.addEventListener('mousedown',e=>{
+      if(e.target.classList.contains('del'))return;
+      e.stopPropagation();
+      selectNode(s.id);
+      dragNode={id:s.id,sx:e.clientX,sy:e.clientY,ox:s.x,oy:s.y};
+    });
+    el.querySelector('.del').addEventListener('click',e=>{e.stopPropagation();deleteNode(s.id);});
+    el.addEventListener('mousedown',e=>{if(!e.target.classList.contains('port'))selectNode(s.id);});
+    // 连线：从 out 拖到目标节点
+    el.querySelector('.port.out').addEventListener('mousedown',e=>{
+      e.stopPropagation();e.preventDefault();
+      linkFrom=s.id;
+      tmpLine=document.createElementNS('http://www.w3.org/2000/svg','path');
+      tmpLine.setAttribute('class','tmp');edgesEl.appendChild(tmpLine);
+    });
+    nodesEl.appendChild(el);
+  });
+  renderEdges();
+}
+
+// ============ 连线渲染 ============
+function portPos(id,side){
+  const s=nodeById(id); if(!s)return null;
+  const w=170,h=58;
+  return side==='out'?{x:s.x+w,y:s.y+h/2}:{x:s.x,y:s.y+h/2};
+}
+function bezier(a,b){
+  const dx=Math.max(40,Math.abs(b.x-a.x)/2);
+  return `M ${a.x},${a.y} C ${a.x+dx},${a.y} ${b.x-dx},${b.y} ${b.x},${b.y}`;
+}
+function renderEdges(){
+  edgesEl.querySelectorAll('path.edge').forEach(p=>p.remove());
+  state.hops.forEach((h,i)=>{
+    const a=portPos(h.from,'out'),b=portPos(h.to,'in'); if(!a||!b)return;
+    const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+    p.setAttribute('class','edge'+(state.selectedHop===i?' sel':''));
+    p.setAttribute('d',bezier(a,b)); p.setAttribute('marker-end','url(#arrow)');
+    p.addEventListener('mousedown',e=>{e.stopPropagation();state.selectedHop=i;state.selectedNode=null;renderNodes();renderInspector();});
+    edgesEl.appendChild(p);
+  });
+}
+
+// ============ 选择 / 删除 ============
+function selectNode(id){
+  state.selectedNode=id;state.selectedHop=null;
+  renderNodes();renderInspector();
+}
+function deleteNode(id){
+  state.steps=state.steps.filter(s=>s.id!==id);
+  state.hops=state.hops.filter(h=>h.from!==id&&h.to!==id);
+  if(state.selectedNode===id)state.selectedNode=null;
+  renderNodes();renderInspector();
+}
+function deleteSelected(){
+  if(state.selectedNode!=null){deleteNode(state.selectedNode);return;}
+  if(state.selectedHop!=null){state.hops.splice(state.selectedHop,1);state.selectedHop=null;renderNodes();renderInspector();}
+}
+document.addEventListener('keydown',e=>{
+  if((e.key==='Delete'||e.key==='Backspace')&&
+     !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){
+    e.preventDefault();deleteSelected();
+  }
+});
+
+// ============ 全局鼠标：拖动节点 / 连线 / 平移 ============
+document.addEventListener('mousemove',e=>{
+  if(dragNode){
+    const s=nodeById(dragNode.id);
+    if(s){s.x=Math.round(dragNode.ox+(e.clientX-dragNode.sx)/state.zoom);
+          s.y=Math.round(dragNode.oy+(e.clientY-dragNode.sy)/state.zoom);
+          const el=nodesEl.querySelector(`[data-id="${s.id}"]`);
+          if(el){el.style.left=s.x+'px';el.style.top=s.y+'px';}
+          if(state.selectedNode===s.id)renderEdges();}
+  }else if(linkFrom&&tmpLine){
+    const r=canvas.getBoundingClientRect();
+    const a=portPos(linkFrom,'out');
+    const b={x:(e.clientX-r.left)/state.zoom,y:(e.clientY-r.top)/state.zoom};
+    tmpLine.setAttribute('d',bezier(a,b));
+  }else if(panning){
+    const dx=e.clientX-panning.sx,dy=e.clientY-panning.sy;
+    canvas.style.transform=`translate(${panning.tx+dx}px,${panning.ty+dy}px) scale(${state.zoom})`;
+  }
+});
+document.addEventListener('mouseup',e=>{
+  if(linkFrom){
+    const target=e.target.closest&&e.target.closest('.node');
+    if(target&&+target.dataset.id!==linkFrom){
+      const to=+target.dataset.id;
+      if(!state.hops.some(h=>h.from===linkFrom&&h.to===to)){
+        state.hops.push({from:linkFrom,to:to});
+        toast('已连线','ok');
+      }else toast('连线已存在','err');
+    }
+    linkFrom=null;
+    if(tmpLine){tmpLine.remove();tmpLine=null;}
+    renderNodes();renderInspector();
+  }
+  dragNode=null;panning=null;
+});
+// 画布空白拖动平移
+$('canvasWrap').addEventListener('mousedown',e=>{
+  if(e.target.closest('.node')||e.target.closest('.console')||e.target.closest('.zoom'))return;
+  if(state.selectedNode==null&&state.selectedHop==null){/* 允许平移 */}
+  const m=/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(canvas.style.transform||'');
+  panning={sx:e.clientX,sy:e.clientY,tx:m?+m[1]:0,ty:m?+m[2]:0};
+});
+
+// ============ 拖放建节点 ============
+$('canvasWrap').addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';});
+$('canvasWrap').addEventListener('drop',e=>{
+  e.preventDefault();
+  const type=e.dataTransfer.getData('stepType'); if(!type)return;
+  const r=canvas.getBoundingClientRect();
+  const x=Math.round((e.clientX-r.left)/state.zoom-85);
+  const y=Math.round((e.clientY-r.top)/state.zoom-28);
+  const sch=SCHEMAS[type];
+  const name=(sch?sch.label:type)+(++nodeSeq);
+  const cfg={};
+  (sch?sch.fields:[]).forEach(f=>{if('def'in f)cfg[f.k]=JSON.parse(JSON.stringify(f.def));});
+  state.steps.push({id:uid(),name,type,x:Math.max(0,x),y:Math.max(0,y),config:cfg});
+  selectNode(state.steps[state.steps.length-1].id);
+  toast('已添加 '+name,'ok');
+});
+
+// ============ 配置面板 ============
+function renderInspector(){
+  const s=nodeById(state.selectedNode);
+  if(!s){
+    inspector.innerHTML='<div class="panel-title">属性配置</div><div class="empty">选中画布上的节点<br>即可配置该步骤参数</div>';
+    return;
+  }
+  const sch=SCHEMAS[s.type]||{label:s.type,fields:[]};
+  let h=`<div class="panel-title">属性配置</div><div class="form">
+    <div class="fld"><label>步骤名称</label><input type="text" data-k="__name" value="${esc(s.name)}"></div>
+    <div style="margin-bottom:14px"><span class="type-badge" style="background:${sch.color||'#888'}">${esc(s.type)}</span></div>`;
+  sch.fields.forEach(f=>{
+    const v=s.config[f.k];
+    h+=`<div class="fld"><label>${esc(f.label)}</label>`;
+    if(f.t==='text'||f.t==='number'){
+      h+=`<input type="${f.t}" data-k="${f.k}" value="${esc(v==null?f.def||'':v)}">`;
+    }else if(f.t==='textarea'){
+      h+=`<textarea data-k="${f.k}">${esc(v==null?f.def||'':v)}</textarea>`;
+    }else if(f.t==='bool'){
+      const on=!!(v==null?f.def:v);
+      h+=`<label class="chk"><input type="checkbox" data-k="${f.k}" ${on?'checked':''}> 启用</label>`;
+    }else if(f.t==='select-conn'){
+      const opts=connOptions(); const cur=v||'';
+      h+=`<select data-k="${f.k}"><option value="">-- 选择连接 --</option>`+
+         opts.map(o=>`<option value="${esc(o)}" ${o===cur?'selected':''}>${esc(o)}</option>`).join('')+`</select>`;
+    }else if(f.t==='str-array'){
+      const arr=Array.isArray(v)?v:[];
+      h+=`<textarea data-k="${f.k}" placeholder="每行一个">${esc(arr.join('\n'))}</textarea>`;
+    }else if(f.t==='field-array'){
+      const arr=Array.isArray(v)?v:[];
+      h+=`<table class="subtable" data-fields="${f.k}"><thead><tr>
+        <th>字段名</th><th>类型</th><th>长度</th><th>精度</th><th>格式</th><th></th></tr></thead><tbody>`;
+      arr.forEach((row,i)=>{
+        h+=`<tr data-i="${i}">
+          <td><input data-fk="name" value="${esc(row.name||'')}"></td>
+          <td><select data-fk="type">${['String','Integer','Number','BigNumber','Date','Boolean','Binary'].map(t=>`<option ${row.type===t?'selected':''}>${t}</option>`).join('')}</select></td>
+          <td><input data-fk="length" value="${esc(row.length||'')}"></td>
+          <td><input data-fk="precision" value="${esc(row.precision||'')}"></td>
+          <td><input data-fk="format" value="${esc(row.format||'')}"></td>
+          <td class="rm" data-rm="${i}">×</td></tr>`;
+      });
+      h+=`</tbody></table><button class="mini-btn" data-addfield="${f.k}">+ 添加字段</button>`;
+    }
+    h+=`</div>`;
+  });
+  h+=`</div>`;
+  inspector.innerHTML=h;
+
+  // 绑定：普通字段
+  inspector.querySelectorAll('[data-k]').forEach(el=>{
+    el.addEventListener('change',()=>{
+      const k=el.dataset.k;
+      if(k==='__name'){s.name=el.value||s.name;renderNodes();return;}
+      let val;
+      if(el.type==='checkbox')val=el.checked;
+      else if(el.tagName==='SELECT')val=el.value;
+      else if(el.dataset.k&&sch.fields.find(f=>f.k===k&&f.t==='str-array'))val=el.value.split('\n').map(x=>x.trim()).filter(Boolean);
+      else if(sch.fields.find(f=>f.k===k&&f.t==='number'))val=Number(el.value)||0;
+      else val=el.value;
+      s.config[k]=val;
+    });
+  });
+  // 绑定：字段子表
+  inspector.querySelectorAll('[data-addfield]').forEach(btn=>{
+    btn.addEventListener('click',()=>{
+      const k=btn.dataset.addfield;
+      if(!Array.isArray(s.config[k]))s.config[k]=[];
+      s.config[k].push({name:'',type:'String',length:'',precision:'',format:''});
+      renderInspector();
+    });
+  });
+  inspector.querySelectorAll('.subtable [data-rm]').forEach(el=>{
+    el.addEventListener('click',()=>{
+      const tbl=el.closest('.subtable'),k=tbl.dataset.fields,i=+el.dataset.rm;
+      s.config[k].splice(i,1);renderInspector();
+    });
+  });
+  inspector.querySelectorAll('.subtable input,.subtable select').forEach(el=>{
+    el.addEventListener('change',()=>{
+      const tr=el.closest('tr'),tbl=el.closest('.subtable');
+      s.config[tbl.dataset.fields][+tr.dataset.i][el.dataset.fk]=el.value;
+    });
+  });
+}
+
+// ============ 连接管理 ============
+function renderConnRows(){
+  const tb=$('connRows');tb.innerHTML='';
+  state.connections.forEach((c,i)=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td><input data-ck="name" data-i="${i}" value="${esc(c.name)}"></td>
+      <td><select data-ck="type" data-i="${i}">${['MYSQL','POSTGRESQL','ORACLE','MSSQL','H2','HIVE','CLICKHOUSE'].map(t=>`<option ${c.type===t?'selected':''}>${t}</option>`).join('')}</select></td>
+      <td><input data-ck="host" data-i="${i}" value="${esc(c.host)}"></td>
+      <td><input data-ck="port" data-i="${i}" value="${esc(c.port)}"></td>
+      <td><input data-ck="database" data-i="${i}" value="${esc(c.database)}"></td>
+      <td><input data-ck="user" data-i="${i}" value="${esc(c.user)}"></td>
+      <td style="color:var(--err);cursor:pointer;text-align:center" data-crm="${i}">×</td>`;
+    tb.appendChild(tr);
+  });
+  tb.querySelectorAll('[data-ck]').forEach(el=>el.addEventListener('change',()=>{
+    state.connections[+el.dataset.i][el.dataset.ck]=el.value;
+  }));
+  tb.querySelectorAll('[data-crm]').forEach(el=>el.addEventListener('click',()=>{
+    state.connections.splice(+el.dataset.crm,1);renderConnRows();renderInspector();
+  }));
+}
+$('btnConn').onclick=()=>{renderConnRows();$('connOverlay').classList.add('show');};
+$('connClose').onclick=$('connDone').onclick=()=>{$('connOverlay').classList.remove('show');renderInspector();};
+$('connAdd').onclick=()=>{
+  state.connections.push({name:'conn'+(state.connections.length+1),type:'MYSQL',host:'localhost',port:'3306',database:'',user:'',password:''});
+  renderConnRows();
+};
+
+// ============ 导入 / 导出 ============
+function buildSpec(){
+  state.name=$('transName').value||'my_transformation';
+  return {
+    name:state.name,
+    connections:state.connections.map(c=>({...c})),
+    steps:state.steps.map(s=>({name:s.name,type:s.type,x:s.x,y:s.y,config:JSON.parse(JSON.stringify(s.config))})),
+    hops:state.hops.map(h=>({from:(nodeById(h.from)||{}).name,to:(nodeById(h.to)||{}).name})).filter(h=>h.from&&h.to)
+  };
+}
+function loadSpec(spec){
+  state.name=spec.name||'my_transformation';$('transName').value=state.name;
+  state.connections=(spec.connections||[]).map(c=>({...c}));
+  state.steps=(spec.steps||[]).map(s=>({id:uid(),name:s.name,type:s.type,x:s.x||0,y:s.y||0,config:s.config||{}}));
+  nodeSeq=state.steps.length;
+  // 外部 JSON 的 hops 用 name 引用，内部统一按 id 存储
+  const nameToId={};state.steps.forEach(s=>nameToId[s.name]=s.id);
+  state.hops=(spec.hops||[]).map(h=>({from:nameToId[h.from],to:nameToId[h.to]})).filter(h=>h.from&&h.to);
+  state.selectedNode=null;state.selectedHop=null;
+  renderNodes();renderInspector();
+}
+$('btnExport').onclick=()=>{
+  const spec=buildSpec();
+  const blob=new Blob([JSON.stringify(spec,null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=state.name+'.json';a.click();URL.revokeObjectURL(a.href);
+  toast('JSON 已导出','ok');
+};
+$('btnImport').onclick=()=>$('fileInput').click();
+$('fileInput').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const r=new FileReader();
+  r.onload=()=>{try{loadSpec(JSON.parse(r.result));toast('导入成功','ok');}catch(err){toast('JSON 解析失败','err');}};
+  r.readAsText(f);
+};
+
+// 示例（对应 demo-csv-to-table.json）
+$('btnSample').onclick=()=>{
+  loadSpec({
+    name:'csv_to_table_etl',
+    connections:[{name:'target_db',type:'MYSQL',host:'localhost',port:'3306',database:'etl_demo',user:'root',password:'password'}],
+    steps:[
+      {name:'读取用户CSV',type:'CsvInput',x:80,y:120,config:{filename:'/data/input/users.csv',delimiter:',',enclosure:'"',header:true,encoding:'UTF-8',
+        fields:[{name:'id',type:'Integer',length:'10'},{name:'name',type:'String',length:'100'},{name:'email',type:'String',length:'200'}]}},
+      {name:'选择关键字段',type:'SelectValues',x:330,y:120,config:{fields:['id','name','email']}},
+      {name:'写入用户表',type:'TableOutput',x:580,y:120,config:{connection:'target_db',table:'dim_user',truncate:false,commitSize:1000,fieldStream:['id','name','email'],fieldDatabase:['user_id','user_name','user_email']}}
+    ],
+    hops:[{from:'读取用户CSV',to:'选择关键字段'},{from:'选择关键字段',to:'写入用户表'}]
+  });
+  toast('示例已加载','ok');
+};
+
+// ============ 生成 ktr ============
+$('btnBuild').onclick=async()=>{
+  const spec=buildSpec();
+  if(!spec.steps.length){toast('画布为空，请先添加步骤','err');return;}
+  const btn=$('btnBuild');btn.disabled=true;btn.textContent='构建中…';
+  log('<span class="muted">正在调用 '+esc(API_BASE)+'/api/trans/build …</span>');
+  try{
+    const resp=await fetch(API_BASE+'/api/trans/build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spec)});
+    const d=await resp.json();
+    if(d.success){
+      const x=d.data||{};
+      state.lastXml=x.xml||null;
+      $('btnDlXml').disabled=!state.lastXml;
+      log(`<span class="ok">✓ 构建成功</span>\n`+
+          `名称: ${esc(x.name)}\n步骤数: ${esc(x.stepCount)}  连线数: ${esc(x.hopCount)}\n`+
+          `落盘: ${esc(x.savedPath||'（未落盘）')}\nXML 长度: ${(x.xml||'').length} 字节\n\n`+
+          `<span class="muted">--- XML 预览（前 1200 字符）---</span>\n${esc((x.xml||'').slice(0,1200))}`);
+      toast('生成成功','ok');
+    }else{
+      log(`<span class="err">✗ 构建失败</span> HTTP ${resp.status}\n${esc(d.message)}`);
+      toast('构建失败：'+d.message,'err');
+    }
+  }catch(err){
+    log(`<span class="err">✗ 请求失败</span>\n${esc(err.message)}\n\n<span class="muted">请确认 REST API 已启动：./build-api.sh</span>`);
+    toast('无法连接 API','err');
+  }finally{btn.disabled=false;btn.textContent='⚡ 生成 .ktr';}
+};
+$('btnDlXml').onclick=()=>{
+  if(!state.lastXml)return;
+  const blob=new Blob([state.lastXml],{type:'application/xml'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=state.name+'.ktr';a.click();URL.revokeObjectURL(a.href);
+};
+$('btnConsoleClose').onclick=()=>$('console').classList.remove('open');
+
+// ============ 缩放 ============
+function applyZoom(){
+  const m=/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(canvas.style.transform||'');
+  const tx=m?+m[1]:0,ty=m?+m[2]:0;
+  canvas.style.transform=`translate(${tx}px,${ty}px) scale(${state.zoom})`;
+  $('zoomLvl').textContent=Math.round(state.zoom*100)+'%';
+}
+$('zoomIn').onclick=()=>{state.zoom=Math.min(2,state.zoom+.1);applyZoom();};
+$('zoomOut').onclick=()=>{state.zoom=Math.max(.4,state.zoom-.1);applyZoom();};
+$('zoomFit').onclick=()=>{state.zoom=1;canvas.style.transform='translate(0,0) scale(1)';$('zoomLvl').textContent='100%';};
+
+// ============ API 状态检查 ============
+async function checkApi(){
+  try{
+    const r=await fetch(API_BASE+'/api/trans/health',{signal:AbortSignal.timeout?AbortSignal.timeout(3000):undefined});
+    if(!r.ok)throw 0;
+    const d=await r.json();
+    $('apiDot').className='dot on';$('apiText').textContent='API 已连接';
+    return true;
+  }catch(e){$('apiDot').className='dot off';$('apiText').textContent='API 未连接';return false;}
+}
+
+// ============ 初始化 ============
+async function init(){
+  const ok=await checkApi();
+  if(ok){
+    try{
+      const r=await fetch(API_BASE+'/api/trans/steps');const d=await r.json();
+      state.supported=(d&&d.success)?d.data:FALLBACK_STEPS;
+    }catch(e){state.supported=FALLBACK_STEPS;}
+  }else state.supported=FALLBACK_STEPS;
+  renderPalette();renderNodes();renderInspector();renderConnRows();
+  if(!ok)log('<span class="err">API 未连接</span> — 画布仍可编辑并导出 JSON。生成 .ktr 前请先启动后端：<span class="muted">./build-api.sh</span>');
+}
+init();
+</script>
+</body>
+</html>

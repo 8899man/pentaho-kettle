@@ -6,9 +6,10 @@
 浏览器画布产出 JSON  →  后端翻译成 Kettle TransMeta  →  生成可被 Spoon/Carte 执行的 .ktr
 ```
 
-已完成两件事：
+已完成三件事：
 1. **命令行 Demo**：`KettleJsonDemo` 读 JSON → 生成 `.ktr` → 回读验证
 2. **Spring Boot REST API**：把翻译器封装成 HTTP 服务，前端可直接调用
+3. **前端画布原型**：单文件 HTML 可视化设计器，拖拽编排 → 调用 API → 生成/下载 `.ktr`
 
 ## 目录结构
 
@@ -18,16 +19,18 @@ kettle-web-demo/
 ├── src/main/java/com/demo/kettle/
 │   ├── KettleWebApiApplication.java # REST 服务启动类（初始化 Kettle 引擎）
 │   ├── KettleJsonDemo.java          # 命令行 Demo 入口
-│   ├── api/                         # REST 层：Controller / 响应 / 全局异常处理
+│   ├── api/                         # REST 层：Controller / 响应 / 全局异常处理 / CORS
 │   │   ├── TransController.java
 │   │   ├── ApiResponse.java
 │   │   ├── BuildResult.java
-│   │   └── GlobalExceptionHandler.java
+│   │   ├── GlobalExceptionHandler.java
+│   │   └── WebConfig.java           # CORS：允许 file:// 直开画布时跨域调 API
 │   ├── service/TransBuildService.java # 服务层：构建 + 可选落盘
 │   ├── model/TransformationSpec.java # 前端 JSON 对应的纯数据模型（与 Kettle 解耦）
 │   └── builder/TransMetaBuilder.java # 核心翻译器：JSON -> Kettle TransMeta
 ├── src/main/resources/
 │   ├── application.properties
+│   ├── static/index.html            # 前端画布原型（零外部依赖，单文件）
 │   ├── demo-transformation.json     # 示例1：TableInput → SelectValues → WriteToLog
 │   └── demo-csv-to-table.json       # 示例2：CsvInput → SelectValues → TableOutput
 ├── build-api.sh                     # 构建并启动 REST API
@@ -41,7 +44,24 @@ kettle-web-demo/
 - 本地 Kettle 9.2 安装（默认 `~/Downloads/data-integration`，可用 `KETTLE_HOME` 覆盖）
 - 首次运行需联网让 Maven 下载 Spring Boot Web 依赖（约 32 个 jar，之后走本地缓存）
 
-## 一、启动 REST API（推荐）
+## 一、前端画布原型（可视化设计器）
+
+启动 REST API 后，浏览器打开 **http://localhost:8080/** 即可使用画布（由 Spring Boot 托管，同源无需 CORS）。
+也可直接双击 `src/main/resources/static/index.html` 用 `file://` 打开——后端已开放 CORS，同样能生成 `.ktr`。
+
+功能：
+
+- **组件面板**：自动从 `GET /api/trans/steps` 拉取支持的 step（API 不可用时降级为内置 5 类）
+- **拖拽编排**：左侧组件拖到画布建节点；从节点右侧圆点拖到另一节点即建立连线
+- **动态配置**：选中节点，右侧按 step 类型渲染专属表单（含 CSV 字段子表、数据库连接下拉等）
+- **连接管理**：可视化维护数据库连接（名称/类型/主机/端口/库/用户）
+- **导入导出**：画布 ↔ JSON 双向转换，导出的 JSON 即 `POST /api/trans/build` 的请求体
+- **生成 ktr**：点「⚡ 生成 .ktr」调用后端，控制台显示结果并可下载 `.ktr`
+- **画布操作**：节点/连线选中后按 Delete 删除；右下角缩放/复位；空白处拖动平移
+
+原型为零外部依赖的单文件 HTML（原生 JS + SVG），不依赖 React Flow / CDN。
+
+## 二、启动 REST API（推荐）
 
 ```bash
 export KETTLE_HOME=/path/to/data-integration   # 可选
@@ -89,7 +109,7 @@ curl -X POST http://localhost:8080/api/trans/build \
 
 配置（`application.properties`）：`kettle.web.save-to-disk` 控制是否落盘，`kettle.web.output-dir` 指定目录。
 
-## 二、运行命令行 Demo
+## 三、运行命令行 Demo
 
 ```bash
 ./build-and-run.sh                                    # 用默认示例
