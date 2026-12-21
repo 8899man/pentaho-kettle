@@ -199,6 +199,7 @@
   <button class="btn" id="btnExport">导出 JSON</button>
   <button class="btn primary" id="btnBuild">⚡ 生成 .ktr</button>
   <button class="btn run" id="btnRun">▶ 运行</button>
+  <button class="btn run" id="btnRunAsync" title="异步执行 + 进度轮询，长转换不阻塞">▶ 异步运行</button>
   <input type="file" id="fileInput" accept=".json" style="display:none">
 </header>
 
@@ -1040,6 +1041,44 @@ $('btnRun').onclick=async()=>{
     writePane('consoleBody',`<span class="err">✗ 无法连接 API</span>\n${esc(err.message)}\n\n<span class="muted">请先启动：./build-api.sh</span>`,'log');
     toast('无法连接 API','err');
   }finally{btn.disabled=false;btn.textContent='▶ 运行';}
+};
+
+// ============ 异步运行（提交 + 轮询进度） ============
+$('btnRunAsync').onclick=async()=>{
+  const spec=buildSpec();
+  if(!spec.steps.length){toast('画布为空，请先添加步骤','err');return;}
+  const btn=$('btnRunAsync');btn.disabled=true;btn.textContent='提交中…';
+  writePane('consoleBody','<span class="muted">正在提交异步执行 …</span>','log');
+  writePane('consoleResult','<span class="muted">执行中…</span>','result');
+  try{
+    const resp=await fetch(API_BASE+'/api/trans/execute-async',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spec)});
+    const d=await resp.json();
+    if(!d.success||!d.data){writePane('consoleBody','<span class="err">提交失败</span> '+esc(d.message),'log');toast('提交失败','err');btn.disabled=false;btn.textContent='▶ 异步运行';return;}
+    const id=d.data.id;
+    btn.textContent='执行中…';
+    let lastLogs=0;
+    while(true){
+      await new Promise(r=>setTimeout(r,400));
+      const s=await(await fetch(API_BASE+'/api/trans/execution/'+encodeURIComponent(id))).json();
+      if(!s.success){writePane('consoleBody','<span class="err">轮询失败</span> '+esc(s.message),'log');break;}
+      const x=s.data;
+      // 进度 + 已完成状态
+      const bar=`<div class="exec-stats"><div class="stat"><b>${x.progress}%</b><span>${esc(x.status)}</span></div><div class="stat"><b>${esc(x.message||'')}</b><span>进度</span></div></div>`;
+      let logHtml=bar+(x.logs||[]).map((l,i)=>{
+        const cls=l.indexOf('ERROR')>=0?'err':(l.indexOf('WARN')>=0?'muted':'');
+        return `<span class="${cls}">${esc(l)}</span>`;
+      }).join('\n');
+      writePane('consoleBody',logHtml,'log');
+      if(x.status==='SUCCESS'||x.status==='FAILED'){
+        if(x.result){renderExecLog(x.result);renderExecResult(x.result);}
+        toast(x.status==='SUCCESS'?'✓ 异步执行成功':'✗ 异步执行失败',x.status==='SUCCESS'?'ok':'err');
+        break;
+      }
+    }
+  }catch(err){
+    writePane('consoleBody','<span class="err">✗ 无法连接 API</span>\n'+esc(err.message),'log');
+    toast('无法连接 API','err');
+  }finally{btn.disabled=false;btn.textContent='▶ 异步运行';}
 };
 
 // ============ 缩放 ============

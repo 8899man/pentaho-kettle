@@ -14,6 +14,7 @@
 5. **元数据持久化**：画布转换保存到后端仓库，支持列出/打开/重命名/删除/下载，刷新不丢失，按租户目录隔离
 6. **step 扩展**：从 6 类扩展到 10 类，新增 CsvOutput、FilterRows、SortRows、ExcelInput，覆盖过滤/排序/文件输出/Excel 场景
 7. **作业（.kjb）支持**：把作业 JSON 翻译成 Kettle JobMeta，支持串联转换与条件分支，生成可被 Spoon 打开的 `.kjb`
+8. **异步执行 + 进度轮询**：提交执行立即返回 executionId，后台线程池执行并滚动采集日志与阶段进度，前端轮询展示，长转换不阻塞
 
 ## 目录结构
 
@@ -40,6 +41,8 @@ kettle-web-demo/
 │   ├── builder/TransMetaBuilder.java # 核心翻译器：JSON -> Kettle TransMeta
 │   ├── builder/JobMetaBuilder.java    # 作业翻译器：JobSpec -> Kettle JobMeta
 │   ├── service/JobBuildService.java   # 服务层：作业构建 + 可选落盘
+│   ├── service/AsyncExecManager.java  # 服务层：异步执行 + 进度/日志采集
+│   ├── api/ExecStatus.java            # 异步执行状态 DTO
 │   └── api/JobController.java         # REST：作业构建 / 作业项列表
 ├── src/main/resources/
 │   ├── application.properties
@@ -75,6 +78,7 @@ kettle-web-demo/
 - **导入导出**：画布 ↔ JSON 双向转换，导出的 JSON 即 `POST /api/trans/build` 的请求体
 - **生成 ktr**：点「⚡ 生成 .ktr」调用后端，控制台显示结果并可下载 `.ktr`
 - **运行转换**：点「▶ 运行」直接执行当前转换，控制台分「日志/结果/输出」三栏展示状态、行数统计、逐步日志与结果数据表格
+- **异步运行**：点「▶ 异步运行」提交后立即返回，后台执行；控制台实时轮询展示进度百分比与滚动日志，完成后显示完整结果。长转换场景不阻塞 UI
 - **运行示例**：点「运行示例」一键加载内存数据源转换（RowGenerator → WriteToLog）并自动执行，无需任何数据库/文件即可体验完整链路
 - **保存 / 打开**：点「💾 保存」把当前画布存入后端元数据仓库（新建或覆盖更新）；点「📂 打开」列出已保存转换，支持打开、下载 `.ktr`、删除。数据落在 `output/metadata/{租户}/`，刷新页面不丢失
 - **作业设计器**：点「🗂 作业」打开作业面板，编辑作业 JSON（或加载示例），点「生成 .kjb」调用后端翻译并下载 `.kjb`
@@ -84,7 +88,9 @@ kettle-web-demo/
 
 ### 执行引擎说明
 
-执行走**本地 Kettle `Trans` Java API**（服务内已嵌引擎，无需单独启动 Carte 服务）：`TransMeta → new Trans() → execute() → waitUntilFinished()`，同步返回。日志通过 `KettleLogStore` 按执行通道捕获；行数统计优先取 `Result`，为 0 时从日志的「完成处理」行解析兜底。演示场景用 `RowGenerator`（内存数据源）避免依赖真实数据库/文件。
+执行走**本地 Kettle `Trans` Java API**（服务内已嵌引擎，无需单独启动 Carte 服务）：`TransMeta → new Trans() → execute() → waitUntilFinished()`。日志通过 `KettleLogStore` 按执行通道捕获；行数统计优先取 `Result`，为 0 时从日志的「完成处理」行解析兜底。演示场景用 `RowGenerator`（内存数据源）避免依赖真实数据库/文件。
+
+**同步 vs 异步**：`POST /execute` 同步执行并在一次响应里返回全部结果，适合短转换；`POST /execute-async` 用 `AsyncExecManager` 把执行提交到线程池并立即返回 `executionId`，后台通过 `TransAdapter` 回调 + 300ms 定时日志拉取维护阶段进度（PENDING→RUNNING→SUCCESS/FAILED，progress 0-100）与滚动日志，前端 `GET /execution/{id}` 轮询。执行记录存内存，服务重启清空（Demo 定位，生产应接持久化与分布式队列）。日志中的换行/制表符在写入前统一清洗，保证 JSON 合法。
 
 ## 作业（.kjb）支持
 
@@ -129,7 +135,9 @@ export KETTLE_HOME=/path/to/data-integration   # 可选
 | `GET` | `/api/trans/health` | 健康检查 |
 | `GET` | `/api/trans/steps` | 返回支持的 step 类型（供前端渲染组件面板） |
 | `POST` | `/api/trans/build` | 前端 JSON → 生成 `.ktr`，返回 XML + 元数据 |
-| `POST` | `/api/trans/execute` | 前端 JSON → 用 Kettle 引擎执行，返回状态/统计/日志/结果行 |
+| `POST` | `/api/trans/execute` | 前端 JSON → 用 Kettle 引擎同步执行，返回状态/统计/日志/结果行 |
+| `POST` | `/api/trans/execute-async` | 提交异步执行，立即返回 executionId |
+| `GET` | `/api/trans/execution/{id}` | 轮询异步执行状态/进度/日志/结果 |
 | `GET` | `/api/meta/list` | 列出已保存的转换（租户隔离） |
 | `GET` | `/api/meta/{id}` | 打开单个转换完整定义 |
 | `POST` | `/api/meta/save?id=` | 保存转换（id 为空新建，非空更新） |
@@ -271,5 +279,5 @@ curl -X POST http://localhost:8080/api/trans/build \
 1. ~~元数据持久化~~ ✅ 已完成：转换/连接存库，支持列出、打开、重命名、删除、下载（刷新不丢失）
 2. ~~扩展更多 step~~ ✅ 已完成：CsvOutput、FilterRows、SortRows、ExcelInput（共 10 类）
 3. ~~增加作业（`.kjb`）支持~~ ✅ 已完成：串联转换 + true/false 条件分支，生成合法 `.kjb`
-4. 异步执行 + 进度轮询（长转换场景，当前为同步执行）
+4. ~~异步执行 + 进度轮询~~ ✅ 已完成：线程池异步提交 + 进度/滚动日志轮询，前端异步运行按钮
 5. 权限、多租户、审计（放在 Spring Boot 服务层）

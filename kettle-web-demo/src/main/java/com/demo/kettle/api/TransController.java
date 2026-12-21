@@ -3,10 +3,12 @@ package com.demo.kettle.api;
 import com.demo.kettle.api.ExecResult;
 import com.demo.kettle.builder.TransMetaBuilder;
 import com.demo.kettle.model.TransformationSpec;
+import com.demo.kettle.service.AsyncExecManager;
 import com.demo.kettle.service.TransBuildService;
 import com.demo.kettle.service.TransExecService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -33,6 +35,9 @@ public class TransController {
     @Autowired
     private TransExecService execService;
 
+    @Autowired
+    private AsyncExecManager asyncExecManager;
+
     @PostMapping("/build")
     public ApiResponse<BuildResult> build(@RequestBody TransformationSpec spec) {
         return ApiResponse.ok("转换构建成功", buildService.build(spec));
@@ -41,6 +46,22 @@ public class TransController {
     @PostMapping("/execute")
     public ApiResponse<ExecResult> execute(@RequestBody TransformationSpec spec) {
         return ApiResponse.ok("转换执行完成", execService.execute(spec));
+    }
+
+    /** 提交异步执行，立即返回 executionId（前端据此轮询） */
+    @PostMapping("/execute-async")
+    public ApiResponse<ExecStatus> executeAsync(@RequestBody TransformationSpec spec) {
+        return ApiResponse.ok("已提交异步执行", asyncExecManager.submit(spec));
+    }
+
+    /** 轮询异步执行状态；不存在返回 404 */
+    @GetMapping("/execution/{id}")
+    public ApiResponse<ExecStatus> executionStatus(@PathVariable("id") String id) {
+        ExecStatus st = asyncExecManager.getStatus(id);
+        if (st == null) {
+            return ApiResponse.fail("404", "执行记录不存在: " + id);
+        }
+        return ApiResponse.ok(st);
     }
 
     @GetMapping("/steps")
