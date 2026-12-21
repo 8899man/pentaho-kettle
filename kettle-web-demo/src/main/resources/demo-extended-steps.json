@@ -1,0 +1,42 @@
+{
+  "name": "demo_extended_steps",
+  "connections": [],
+  "steps": [
+    {
+      "name": "生成测试数据",
+      "type": "RowGenerator",
+      "x": 80,
+      "y": 120,
+      "config": {
+        "limit": "5",
+        "fields": [
+          { "name": "id", "type": "Integer", "value": "3", "length": 10 },
+          { "name": "user_name", "type": "String", "value": "alice", "length": 50 }
+        ]
+      }
+    },
+    {
+      "name": "按ID排序",
+      "type": "SortRows",
+      "x": 330,
+      "y": 120,
+      "config": {
+        "fields": [ { "name": "id", "ascending": true } ],
+        "sortSize": "1000000"
+      }
+    },
+    {
+      "name": "输出结果",
+      "type": "WriteToLog",
+      "x": 580,
+      "y": 120,
+      "config": {
+        "fields": ["id", "user_name"]
+      }
+    }
+  ],
+  "hops": [
+    { "from": "生成测试数据", "to": "按ID排序" },
+    { "from": "按ID排序", "to": "输出结果" }
+  ]
+}

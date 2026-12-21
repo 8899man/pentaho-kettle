@@ -12,6 +12,7 @@
 3. **前端画布原型**：单文件 HTML 可视化设计器，拖拽编排 → 调用 API → 生成/下载 `.ktr`
 4. **执行引擎接入**：画布可直接运行转换，实时看到状态、统计、日志与结果数据（本地 Kettle `Trans` API，零额外服务）
 5. **元数据持久化**：画布转换保存到后端仓库，支持列出/打开/重命名/删除/下载，刷新不丢失，按租户目录隔离
+6. **step 扩展**：从 6 类扩展到 10 类，新增 CsvOutput、FilterRows、SortRows、ExcelInput，覆盖过滤/排序/文件输出/Excel 场景
 
 ## 目录结构
 
@@ -40,7 +41,10 @@ kettle-web-demo/
 │   ├── static/index.html            # 前端画布原型（零外部依赖，单文件）
 │   ├── demo-transformation.json     # 示例1：TableInput → SelectValues → WriteToLog
 │   ├── demo-csv-to-table.json       # 示例2：CsvInput → SelectValues → TableOutput
-│   └── demo-execute.json            # 示例3：RowGenerator → WriteToLog（可直接运行，无需外部依赖）
+│   ├── demo-execute.json            # 示例3：RowGenerator → WriteToLog（可直接运行，无需外部依赖）
+│   ├── demo-extended-steps.json     # 示例4：RowGenerator → SortRows → WriteToLog（排序，可直接运行）
+│   ├── demo-filter-execute.json     # 示例5：FilterRows 双分支分流（可直接运行）
+│   └── demo-filter-csv.json         # 示例6：FilterRows → CsvOutput（构建演示，见下方说明）
 ├── build-api.sh                     # 构建并启动 REST API
 ├── build-and-run.sh                 # 构建并运行命令行 Demo
 └── output/                          # 生成的 .ktr
@@ -191,8 +195,20 @@ curl -X POST http://localhost:8080/api/trans/build \
 | `SelectValues` | 字段选择 | `fields: []` |
 | `WriteToLog` | 写日志 | `fields: []` |
 | `TableOutput` | 表输出 | `connection`, `table`, `truncate`, `commitSize`, `fieldStream:[]`, `fieldDatabase:[]` |
+| `CsvOutput` | CSV 输出（Kettle 插件 id `TextFileOutput`） | `filename`, `delimiter`, `enclosure`, `header`, `encoding`, `fields:[{name,type,length,precision,format}]` |
+| `FilterRows` | 过滤记录（双分支） | `condition:{left,function,rightField,rightValue,type}`, `trueStep`, `falseStep` |
+| `SortRows` | 排序记录 | `fields:[{name,ascending}]`, `sortSize`, `directory` |
+| `ExcelInput` | Excel 输入 | `filename`, `spreadsheetType`, `sheets:[]`, `header`, `encoding`, `fields:[{name,type,length,precision,format}]` |
 
 字段 `type` 支持：`String`/`Integer`/`Number`/`BigNumber`/`Date`/`Boolean`/`Binary`（大小写不敏感，含常见别名）。
+`FilterRows.condition.function` 支持：`EQUAL`/`NOT_EQUAL`/`LARGER`/`LARGER_EQUAL`/`SMALLER`/`SMALLER_EQUAL`/`CONTAINS`/`STARTS_WITH`/`ENDS_WITH`/`LIKE`/`REGEXP`/`NULL`/`NOT_NULL`/`IN_LIST`/`TRUE`（也接受 `>`、`<` 等符号）。`rightField` 非空表示与字段比较，否则与 `rightValue` 常量比较。
+`ExcelInput.spreadsheetType` 支持 `POI`（默认，xls/xlsx）/`JXL`/`ODS`/`SAX_POI`。
+`CsvOutput` 的 `filename` 可带或不带 `.csv` 后缀，构建时规范化为 Kettle 的 `filename + extension` 形式。
+
+> **已知环境限制**：本 Demo 用降级方式初始化 Kettle（OSGI/Karaf 未加载），缺少文件压缩插件，
+> 因此 `CsvOutput` 在**执行**阶段会报 `No compression provider found with name = None`；
+> 其**元数据构建（生成 .ktr）完全正常**，在完整 Kettle 9.2 环境（Spoon/Pan/Carte）下执行无此问题。
+> 需要可执行的文件输出演示请改用数据库 `TableOutput`；`demo-filter-csv.json` 仅用于构建/导出演示。
 
 ## 关键实现说明
 
@@ -216,7 +232,7 @@ curl -X POST http://localhost:8080/api/trans/build \
 
 待办：
 1. ~~元数据持久化~~ ✅ 已完成：转换/连接存库，支持列出、打开、重命名、删除、下载（刷新不丢失）
-2. 扩展更多 step（CsvOutput、FilterRows、ExcelInput 等）
+2. ~~扩展更多 step~~ ✅ 已完成：CsvOutput、FilterRows、SortRows、ExcelInput（共 10 类）
 3. 增加作业（`.kjb`）支持：串联多个转换 + 条件分支
 4. 异步执行 + 进度轮询（长转换场景，当前为同步执行）
 5. 权限、多租户、审计（放在 Spring Boot 服务层）

@@ -1,18 +1,27 @@
 package com.demo.kettle.builder;
 
 import com.demo.kettle.model.TransformationSpec;
+import org.pentaho.di.core.Condition;
 import org.pentaho.di.core.database.DatabaseMeta;
-import org.pentaho.di.core.row.value.ValueMetaFactory;
+import org.pentaho.di.core.row.ValueMetaAndData;
+import org.pentaho.di.core.row.value.ValueMetaString;
 import org.pentaho.di.trans.TransHopMeta;
 import org.pentaho.di.trans.TransMeta;
 import org.pentaho.di.trans.step.StepMeta;
 import org.pentaho.di.trans.step.StepMetaInterface;
 import org.pentaho.di.trans.steps.csvinput.CsvInputMeta;
+import org.pentaho.di.trans.steps.excelinput.ExcelInputField;
+import org.pentaho.di.trans.steps.excelinput.ExcelInputMeta;
+import org.pentaho.di.trans.steps.excelinput.SpreadSheetType;
+import org.pentaho.di.trans.steps.filterrows.FilterRowsMeta;
 import org.pentaho.di.trans.steps.rowgenerator.RowGeneratorMeta;
 import org.pentaho.di.trans.steps.selectvalues.SelectValuesMeta;
+import org.pentaho.di.trans.steps.sort.SortRowsMeta;
 import org.pentaho.di.trans.steps.tableinput.TableInputMeta;
 import org.pentaho.di.trans.steps.tableoutput.TableOutputMeta;
 import org.pentaho.di.trans.steps.textfileinput.TextFileInputField;
+import org.pentaho.di.trans.steps.textfileoutput.TextFileField;
+import org.pentaho.di.trans.steps.textfileoutput.TextFileOutputMeta;
 import org.pentaho.di.trans.steps.writetolog.WriteToLogMeta;
 
 import java.util.ArrayList;
@@ -38,6 +47,10 @@ public class TransMetaBuilder {
         SUPPORTED_STEPS.put("SelectValues", "字段选择：选择/重命名字段");
         SUPPORTED_STEPS.put("WriteToLog", "写日志：把字段输出到日志");
         SUPPORTED_STEPS.put("TableOutput", "表输出：把数据写入数据库表（支持清空/字段映射）");
+        SUPPORTED_STEPS.put("CsvOutput", "CSV 输出：把数据写成 CSV/文本文件");
+        SUPPORTED_STEPS.put("FilterRows", "过滤记录：按条件分流（true/false 两个出口）");
+        SUPPORTED_STEPS.put("SortRows", "排序记录：按指定字段升/降序排序");
+        SUPPORTED_STEPS.put("ExcelInput", "Excel 输入：从 xls/xlsx 读取数据");
     }
 
     public TransMeta build(TransformationSpec spec) throws Exception {
@@ -69,7 +82,10 @@ public class TransMetaBuilder {
         List<StepMeta> orderedSteps = new ArrayList<>();
         for (TransformationSpec.StepSpec s : spec.getSteps()) {
             StepMetaInterface metaInterface = buildStep(s, dbMap);
-            StepMeta stepMeta = new StepMeta(s.getType(), s.getName(), metaInterface);
+            // 前端 type 与 Kettle 插件 id 不完全一致（如 CsvOutput -> TextFileOutput），
+            // 用插件 id 创建 StepMeta，保证 .ktr 能被 Spoon 正确识别。
+            String pluginId = pluginId(s.getType());
+            StepMeta stepMeta = new StepMeta(pluginId, s.getName(), metaInterface);
             stepMeta.setDraw(true);
             stepMeta.setLocation(s.getX(), s.getY());
             transMeta.addStep(stepMeta);
@@ -228,6 +244,132 @@ public class TransMetaBuilder {
                 }
                 return meta;
             }
+            case "CsvOutput": {
+                // Kettle 里 CSV/文本输出统一由 TextFileOutput 实现
+                TextFileOutputMeta meta = new TextFileOutputMeta();
+                // setDefault 初始化 extension/分隔符等默认值，否则文件名会被拼成 "xxx.null"
+                meta.setDefault();
+                // setDefault 后 extension 默认为 "csv"，最终文件名 = filename + "." + extension。
+                // 若用户给的 filename 已带 .csv 后缀则去掉，避免出现 xxx.csv.csv。
+                String fileName = str(cfg.get("filename"));
+                if (fileName.toLowerCase().endsWith(".csv")) {
+                    fileName = fileName.substring(0, fileName.length() - 4);
+                }
+                meta.setFilename(fileName);
+                String sep = str(cfg.get("delimiter"));
+                meta.setSeparator(sep.isEmpty() ? "," : sep);
+                String enclosure = str(cfg.get("enclosure"));
+                meta.setEnclosure(enclosure.isEmpty() ? "\"" : enclosure);
+                meta.setHeaderEnabled(bool(cfg.get("header"), true));
+                String enc = str(cfg.get("encoding"));
+                meta.setEncoding(enc.isEmpty() ? "UTF-8" : enc);
+                String newline = str(cfg.get("newline"));
+                meta.setNewline(newline.isEmpty() ? "\n" : newline);
+
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> fields = (List<Map<String, Object>>) cfg.get("fields");
+                if (fields == null || fields.isEmpty()) {
+                    throw new IllegalArgumentException("CsvOutput [" + s.getName() + "] 缺少 fields 配置");
+                }
+                meta.allocate(fields.size());
+                TextFileField[] out = new TextFileField[fields.size()];
+                for (int i = 0; i < fields.size(); i++) {
+                    Map<String, Object> f = fields.get(i);
+                    TextFileField tf = new TextFileField();
+                    tf.setName(str(f.get("name")));
+                    tf.setType(valueType(str(f.get("type"))));
+                    tf.setLength(intOf(f.get("length"), -1));
+                    tf.setPrecision(intOf(f.get("precision"), -1));
+                    String format = str(f.get("format"));
+                    if (!format.isEmpty()) tf.setFormat(format);
+                    out[i] = tf;
+                }
+                meta.setOutputFields(out);
+                return meta;
+            }
+            case "FilterRows": {
+                FilterRowsMeta meta = new FilterRowsMeta();
+                @SuppressWarnings("unchecked")
+                Map<String, Object> cond = (Map<String, Object>) cfg.get("condition");
+                if (cond == null || cond.isEmpty()) {
+                    throw new IllegalArgumentException("FilterRows [" + s.getName() + "] 缺少 condition 配置");
+                }
+                String left = str(cond.get("left"));
+                String func = str(cond.get("function"));
+                int funcId = condFunction(func);
+                // 支持 rightField（与某字段比较）或 rightValue（与常量比较）
+                String rightField = str(cond.get("rightField"));
+                String rightValue = str(cond.get("rightValue"));
+                String type = str(cond.get("type"));
+                ValueMetaAndData exact = null;
+                if (rightField.isEmpty()) {
+                    ValueMetaString vm = new ValueMetaString("constant");
+                    exact = new ValueMetaAndData(vm, rightValue);
+                }
+                Condition condition = new Condition(left, funcId, rightField, exact);
+                meta.setCondition(condition);
+                meta.setTrueStepname(str(cfg.get("trueStep")));
+                meta.setFalseStepname(str(cfg.get("falseStep")));
+                return meta;
+            }
+            case "SortRows": {
+                SortRowsMeta meta = new SortRowsMeta();
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> fields = (List<Map<String, Object>>) cfg.get("fields");
+                if (fields == null || fields.isEmpty()) {
+                    throw new IllegalArgumentException("SortRows [" + s.getName() + "] 缺少 fields 配置");
+                }
+                meta.allocate(fields.size());
+                String[] names = new String[fields.size()];
+                boolean[] ascending = new boolean[fields.size()];
+                for (int i = 0; i < fields.size(); i++) {
+                    Map<String, Object> f = fields.get(i);
+                    names[i] = str(f.get("name"));
+                    Object asc = f.get("ascending");
+                    ascending[i] = asc == null ? true
+                            : (asc instanceof Boolean ? (Boolean) asc : Boolean.parseBoolean(String.valueOf(asc)));
+                }
+                meta.setFieldName(names);
+                meta.setAscending(ascending);
+                Object sortSize = cfg.get("sortSize");
+                if (sortSize != null) meta.setSortSize(str(sortSize));
+                meta.setDirectory(str(cfg.get("directory")));
+                return meta;
+            }
+            case "ExcelInput": {
+                ExcelInputMeta meta = new ExcelInputMeta();
+                meta.setSpreadSheetType(condSpreadsheet(str(cfg.get("spreadsheetType"))));
+                String file = str(cfg.get("filename"));
+                meta.setFileName(new String[]{file});
+
+                @SuppressWarnings("unchecked")
+                List<String> sheets = (List<String>) cfg.get("sheets");
+                if (sheets == null || sheets.isEmpty()) sheets = java.util.Arrays.asList("Sheet1");
+                meta.setSheetName(sheets.toArray(new String[0]));
+                meta.setStartsWithHeader(bool(cfg.get("header"), true));
+                String enc = str(cfg.get("encoding"));
+                meta.setEncoding(enc.isEmpty() ? "UTF-8" : enc);
+
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> fields = (List<Map<String, Object>>) cfg.get("fields");
+                if (fields == null || fields.isEmpty()) {
+                    throw new IllegalArgumentException("ExcelInput [" + s.getName() + "] 缺少 fields 配置");
+                }
+                ExcelInputField[] out = new ExcelInputField[fields.size()];
+                for (int i = 0; i < fields.size(); i++) {
+                    Map<String, Object> f = fields.get(i);
+                    ExcelInputField ef = new ExcelInputField();
+                    ef.setName(str(f.get("name")));
+                    ef.setType(valueType(str(f.get("type"))));
+                    ef.setLength(intOf(f.get("length"), -1));
+                    ef.setPrecision(intOf(f.get("precision"), -1));
+                    String format = str(f.get("format"));
+                    if (!format.isEmpty()) ef.setFormat(format);
+                    out[i] = ef;
+                }
+                meta.setField(out);
+                return meta;
+            }
             default:
                 throw new IllegalArgumentException("不支持的 step 类型: " + s.getType()
                         + "，当前支持: " + SUPPORTED_STEPS.keySet());
@@ -256,6 +398,46 @@ public class TransMetaBuilder {
             return Integer.parseInt(String.valueOf(o));
         } catch (NumberFormatException e) {
             return defaultVal;
+        }
+    }
+
+    /** 前端 step 类型 -> Kettle 插件 id（不一致时才需要映射） */
+    private String pluginId(String type) {
+        if ("CsvOutput".equals(type)) return "TextFileOutput";
+        return type;
+    }
+
+    /** 过滤条件函数名 -> Kettle Condition.FUNC_* 常量（大小写不敏感） */
+    private int condFunction(String name) {
+        if (name == null || name.trim().isEmpty()) return Condition.FUNC_EQUAL;
+        switch (name.trim().toUpperCase(Locale.ROOT)) {
+            case "EQUAL": case "=": return Condition.FUNC_EQUAL;
+            case "NOT_EQUAL": case "!=": return Condition.FUNC_NOT_EQUAL;
+            case "SMALLER": case "<": return Condition.FUNC_SMALLER;
+            case "SMALLER_EQUAL": case "<=": return Condition.FUNC_SMALLER_EQUAL;
+            case "LARGER": case ">": return Condition.FUNC_LARGER;
+            case "LARGER_EQUAL": case ">=": return Condition.FUNC_LARGER_EQUAL;
+            case "CONTAINS": return Condition.FUNC_CONTAINS;
+            case "STARTS_WITH": return Condition.FUNC_STARTS_WITH;
+            case "ENDS_WITH": return Condition.FUNC_ENDS_WITH;
+            case "LIKE": return Condition.FUNC_LIKE;
+            case "REGEXP": return Condition.FUNC_REGEXP;
+            case "NULL": case "IS_NULL": return Condition.FUNC_NULL;
+            case "NOT_NULL": case "IS_NOT_NULL": return Condition.FUNC_NOT_NULL;
+            case "IN_LIST": return Condition.FUNC_IN_LIST;
+            case "TRUE": return Condition.FUNC_TRUE;
+            default: return Condition.FUNC_EQUAL;
+        }
+    }
+
+    /** Excel 类型名 -> SpreadSheetType，默认 POI（同时支持 xls/xlsx） */
+    private SpreadSheetType condSpreadsheet(String name) {
+        if (name == null || name.trim().isEmpty()) return SpreadSheetType.POI;
+        switch (name.trim().toUpperCase(Locale.ROOT)) {
+            case "JXL": case "XLS": return SpreadSheetType.JXL;
+            case "ODS": return SpreadSheetType.ODS;
+            case "SAX_POI": case "SAX": return SpreadSheetType.SAX_POI;
+            case "POI": case "XLSX": default: return SpreadSheetType.POI;
         }
     }
 

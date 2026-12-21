@@ -1,0 +1,57 @@
+{
+  "name": "demo_filter_csv_output",
+  "connections": [],
+  "steps": [
+    {
+      "name": "生成测试数据",
+      "type": "RowGenerator",
+      "x": 60,
+      "y": 120,
+      "config": {
+        "limit": "5",
+        "fields": [
+          { "name": "id", "type": "Integer", "value": "3", "length": 10 },
+          { "name": "user_name", "type": "String", "value": "alice", "length": 50 }
+        ]
+      }
+    },
+    {
+      "name": "过滤ID大于2",
+      "type": "FilterRows",
+      "x": 310,
+      "y": 120,
+      "config": {
+        "condition": {
+          "left": "id",
+          "function": "LARGER",
+          "rightField": "",
+          "rightValue": "2",
+          "type": "Integer"
+        },
+        "trueStep": "写CSV",
+        "falseStep": ""
+      }
+    },
+    {
+      "name": "写CSV",
+      "type": "CsvOutput",
+      "x": 560,
+      "y": 120,
+      "config": {
+        "filename": "/tmp/kettle-web-demo-output.csv",
+        "delimiter": ",",
+        "enclosure": "\"",
+        "header": true,
+        "encoding": "UTF-8",
+        "fields": [
+          { "name": "id", "type": "Integer", "length": 10 },
+          { "name": "user_name", "type": "String", "length": 50 }
+        ]
+      }
+    }
+  ],
+  "hops": [
+    { "from": "生成测试数据", "to": "过滤ID大于2" },
+    { "from": "过滤ID大于2", "to": "写CSV" }
+  ]
+}

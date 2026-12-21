@@ -125,6 +125,10 @@
   .subtable .rm{color:var(--err);cursor:pointer;text-align:center;width:18px}
   .mini-btn{font-size:11px;padding:4px 8px;margin-top:6px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;color:var(--accent)}
   .type-badge{display:inline-block;font-size:10px;padding:2px 7px;border-radius:10px;color:#fff;font-weight:600}
+  .cond-box{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px}
+  .cond-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .cond-row label{width:62px;font-size:11px;color:var(--muted);flex-shrink:0}
+  .cond-row input,.cond-row select{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:4px 6px;color:var(--fg)}
 
   /* 连接管理弹层 */
   .overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:50}
@@ -329,6 +333,40 @@ const SCHEMAS = {
       {k:'fieldStream', t:'str-array', label:'流字段（每行一个）', def:[]},
       {k:'fieldDatabase', t:'str-array', label:'表字段（每行一个）', def:[]}
     ]
+  },
+  CsvOutput: {
+    color:'#e5c07b', label:'CSV 输出', icon:'▧', fields:[
+      {k:'filename', t:'text', label:'输出文件路径', def:'/data/output.csv'},
+      {k:'delimiter', t:'text', label:'分隔符', def:','},
+      {k:'enclosure', t:'text', label:'引号符', def:'"'},
+      {k:'header', t:'bool', label:'写入表头', def:true},
+      {k:'encoding', t:'text', label:'编码', def:'UTF-8'},
+      {k:'fields', t:'field-array', label:'输出字段定义', def:[]}
+    ]
+  },
+  FilterRows: {
+    color:'#e06c75', label:'过滤记录', icon:'◇', fields:[
+      {k:'condition', t:'condition', label:'过滤条件', def:{left:'',function:'EQUAL',rightField:'',rightValue:'',type:'String'}},
+      {k:'trueStep', t:'text', label:'条件成立 -> 步骤名', def:''},
+      {k:'falseStep', t:'text', label:'条件不成立 -> 步骤名', def:''}
+    ]
+  },
+  SortRows: {
+    color:'#56b6c2', label:'排序记录', icon:'⇅', fields:[
+      {k:'fields', t:'sort-array', label:'排序字段', def:[{name:'',ascending:true}]},
+      {k:'sortSize', t:'text', label:'排序缓存大小', def:'1000000'}
+    ]
+  },
+  ExcelInput: {
+    color:'#98c379', label:'Excel 输入', icon:'▦', fields:[
+      {k:'filename', t:'text', label:'文件路径', def:'/data/input.xlsx'},
+      {k:'spreadsheetType', t:'select-opts', label:'Excel 类型', def:'POI',
+        opts:[['POI','xlsx/xls (POI)'],['JXL','xls (JXL)'],['ODS','ods'],['SAX_POI','xlsx (SAX)']]},
+      {k:'sheets', t:'str-array', label:'工作表（每行一个）', def:['Sheet1']},
+      {k:'header', t:'bool', label:'首行为表头', def:true},
+      {k:'encoding', t:'text', label:'编码', def:'UTF-8'},
+      {k:'fields', t:'field-array', label:'字段定义', def:[]}
+    ]
   }
 };
 const FALLBACK_STEPS = {
@@ -336,7 +374,11 @@ const FALLBACK_STEPS = {
   CsvInput:'CSV 输入：读取 CSV 文件',
   SelectValues:'字段选择：选择/重命名字段',
   WriteToLog:'写日志：把字段输出到日志',
-  TableOutput:'表输出：写入数据库表'
+  TableOutput:'表输出：写入数据库表',
+  CsvOutput:'CSV 输出：写成 CSV/文本文件',
+  FilterRows:'过滤记录：按条件分流',
+  SortRows:'排序记录：按字段升/降序排序',
+  ExcelInput:'Excel 输入：从 xls/xlsx 读取'
 };
 
 // ============ 状态 ============
@@ -576,6 +618,30 @@ function renderInspector(){
           <td class="rm" data-rm="${i}">×</td></tr>`;
       });
       h+=`</tbody></table><button class="mini-btn" data-addfield="${f.k}">+ 添加字段</button>`;
+    }else if(f.t==='select-opts'){
+      const opts=f.opts||[]; const cur=v==null?f.def:v;
+      h+=`<select data-k="${f.k}">`+opts.map(([val,label])=>`<option value="${esc(val)}" ${val===cur?'selected':''}>${esc(label)}</option>`).join('')+`</select>`;
+    }else if(f.t==='sort-array'){
+      const arr=Array.isArray(v)?v:[];
+      h+=`<table class="subtable" data-sortfields="${f.k}"><thead><tr><th>字段名</th><th>排序</th><th></th></tr></thead><tbody>`;
+      arr.forEach((row,i)=>{
+        h+=`<tr data-i="${i}"><td><input data-sk="name" value="${esc(row.name||'')}"></td>`+
+           `<td><select data-sk="ascending"><option value="true" ${row.ascending!==false?'selected':''}>升序</option><option value="false" ${row.ascending===false?'selected':''}>降序</option></select></td>`+
+           `<td class="rm" data-srm="${i}">×</td></tr>`;
+      });
+      h+=`</tbody></table><button class="mini-btn" data-addsort="${f.k}">+ 添加排序字段</button>`;
+    }else if(f.t==='condition'){
+      const c=v&&typeof v==='object'?v:(f.def||{left:'',function:'EQUAL',rightField:'',rightValue:'',type:'String'});
+      const funcs=['EQUAL','NOT_EQUAL','LARGER','LARGER_EQUAL','SMALLER','SMALLER_EQUAL','CONTAINS','STARTS_WITH','ENDS_WITH','LIKE','REGEXP','NULL','NOT_NULL','IN_LIST','TRUE'];
+      h+=`<div class="cond-box" data-cond="${f.k}">
+        <div class="cond-row"><label>左字段</label><input data-ck="left" value="${esc(c.left||'')}" placeholder="字段名"></div>
+        <div class="cond-row"><label>运算符</label><select data-ck="function">`+
+        funcs.map(fn=>`<option value="${fn}" ${c.function===fn?'selected':''}>${fn}</option>`).join('')+`</select></div>
+        <div class="cond-row"><label>右字段</label><input data-ck="rightField" value="${esc(c.rightField||'')}" placeholder="留空则用右值"></div>
+        <div class="cond-row"><label>右值</label><input data-ck="rightValue" value="${esc(c.rightValue||'')}" placeholder="常量值"></div>
+        <div class="cond-row"><label>右值类型</label><select data-ck="type">`+
+        ['String','Integer','Number','BigNumber','Date','Boolean'].map(t=>`<option ${c.type===t?'selected':''}>${t}</option>`).join('')+`</select></div>
+      </div>`;
     }
     h+=`</div>`;
   });
@@ -615,6 +681,35 @@ function renderInspector(){
     el.addEventListener('change',()=>{
       const tr=el.closest('tr'),tbl=el.closest('.subtable');
       s.config[tbl.dataset.fields][+tr.dataset.i][el.dataset.fk]=el.value;
+    });
+  });
+  // 绑定：排序字段子表
+  inspector.querySelectorAll('[data-addsort]').forEach(btn=>{
+    btn.addEventListener('click',()=>{
+      const k=btn.dataset.addsort;
+      if(!Array.isArray(s.config[k]))s.config[k]=[];
+      s.config[k].push({name:'',ascending:true});renderInspector();
+    });
+  });
+  inspector.querySelectorAll('[data-srm]').forEach(el=>{
+    el.addEventListener('click',()=>{
+      const k=el.closest('.subtable').dataset.sortfields;
+      s.config[k].splice(+el.dataset.srm,1);renderInspector();
+    });
+  });
+  inspector.querySelectorAll('.subtable [data-sk]').forEach(el=>{
+    el.addEventListener('change',()=>{
+      const tr=el.closest('tr'),k=el.closest('.subtable').dataset.sortfields;
+      const row=s.config[k][+tr.dataset.i];
+      row[el.dataset.sk]=(el.dataset.sk==='ascending')?(el.value==='true'):el.value;
+    });
+  });
+  // 绑定：过滤条件对象
+  inspector.querySelectorAll('.cond-box [data-ck]').forEach(el=>{
+    el.addEventListener('change',()=>{
+      const k=el.closest('.cond-box').dataset.cond;
+      if(!s.config[k]||typeof s.config[k]!=='object')s.config[k]={};
+      s.config[k][el.dataset.ck]=el.value;
     });
   });
 }
