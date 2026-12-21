@@ -1,0 +1,173 @@
+# Kettle Web 版 · 核心链路 Demo
+
+验证 Web 版 Kettle 最核心的一条链路：
+
+```
+浏览器画布产出 JSON  →  后端翻译成 Kettle TransMeta  →  生成可被 Spoon/Carte 执行的 .ktr
+```
+
+已完成两件事：
+1. **命令行 Demo**：`KettleJsonDemo` 读 JSON → 生成 `.ktr` → 回读验证
+2. **Spring Boot REST API**：把翻译器封装成 HTTP 服务，前端可直接调用
+
+## 目录结构
+
+```
+kettle-web-demo/
+├── pom.xml                          # Maven 配置（仅解析 Spring Boot Web 依赖树）
+├── src/main/java/com/demo/kettle/
+│   ├── KettleWebApiApplication.java # REST 服务启动类（初始化 Kettle 引擎）
+│   ├── KettleJsonDemo.java          # 命令行 Demo 入口
+│   ├── api/                         # REST 层：Controller / 响应 / 全局异常处理
+│   │   ├── TransController.java
+│   │   ├── ApiResponse.java
+│   │   ├── BuildResult.java
+│   │   └── GlobalExceptionHandler.java
+│   ├── service/TransBuildService.java # 服务层：构建 + 可选落盘
+│   ├── model/TransformationSpec.java # 前端 JSON 对应的纯数据模型（与 Kettle 解耦）
+│   └── builder/TransMetaBuilder.java # 核心翻译器：JSON -> Kettle TransMeta
+├── src/main/resources/
+│   ├── application.properties
+│   ├── demo-transformation.json     # 示例1：TableInput → SelectValues → WriteToLog
+│   └── demo-csv-to-table.json       # 示例2：CsvInput → SelectValues → TableOutput
+├── build-api.sh                     # 构建并启动 REST API
+├── build-and-run.sh                 # 构建并运行命令行 Demo
+└── output/                          # 生成的 .ktr
+```
+
+## 前置条件
+
+- Java 8 + Maven 3.x
+- 本地 Kettle 9.2 安装（默认 `~/Downloads/data-integration`，可用 `KETTLE_HOME` 覆盖）
+- 首次运行需联网让 Maven 下载 Spring Boot Web 依赖（约 32 个 jar，之后走本地缓存）
+
+## 一、启动 REST API（推荐）
+
+```bash
+export KETTLE_HOME=/path/to/data-integration   # 可选
+./build-api.sh
+```
+
+服务启动在 `http://localhost:8080`，约 8 秒就绪。接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/api/trans/health` | 健康检查 |
+| `GET` | `/api/trans/steps` | 返回支持的 step 类型（供前端渲染组件面板） |
+| `POST` | `/api/trans/build` | 前端 JSON → 生成 `.ktr`，返回 XML + 元数据 |
+
+调用示例：
+
+```bash
+# 查询支持的 step
+curl http://localhost:8080/api/trans/steps
+
+# 构建转换
+curl -X POST http://localhost:8080/api/trans/build \
+  -H "Content-Type: application/json" \
+  --data-binary @src/main/resources/demo-csv-to-table.json
+```
+
+成功响应：
+
+```json
+{
+  "success": true,
+  "code": "0",
+  "message": "转换构建成功",
+  "data": {
+    "name": "csv_to_table_etl",
+    "stepCount": 3,
+    "hopCount": 2,
+    "xml": "<?xml version...",
+    "savedPath": "output/api/csv_to_table_etl_20261221_235701.ktr"
+  }
+}
+```
+
+参数错误（如不支持的 step）返回 HTTP 400 + `success:false`；引擎内部错误返回 500。
+
+配置（`application.properties`）：`kettle.web.save-to-disk` 控制是否落盘，`kettle.web.output-dir` 指定目录。
+
+## 二、运行命令行 Demo
+
+```bash
+./build-and-run.sh                                    # 用默认示例
+./build-and-run.sh my-flow.json output/my.ktr         # 自定义
+```
+
+已验证输出：
+
+```
+[1/5] Kettle 环境初始化完成
+[2/5] 读取前端 JSON: csv_to_table_etl，steps=3，hops=2
+[3/5] 构建 TransMeta 完成，步骤数=3
+[4/5] 写出 .ktr 文件 (17159 字节)
+[5/5] 回读验证通过: 名称/3步骤/2跳正确
+```
+
+## JSON 协议（前端画布 ↔ 后端）
+
+```json
+{
+  "name": "csv_to_table_etl",
+  "connections": [
+    { "name": "target_db", "type": "MYSQL", "host": "localhost",
+      "port": "3306", "database": "etl_demo", "user": "root", "password": "password" }
+  ],
+  "steps": [
+    { "name": "读取用户CSV", "type": "CsvInput", "x": 100, "y": 100,
+      "config": { "filename": "/data/users.csv", "delimiter": ",", "header": true,
+        "encoding": "UTF-8",
+        "fields": [ {"name":"id","type":"Integer","length":10},
+                    {"name":"name","type":"String","length":100} ] } },
+    { "name": "选择关键字段", "type": "SelectValues", "x": 350, "y": 100,
+      "config": { "fields": ["id", "name"] } },
+    { "name": "写入用户表", "type": "TableOutput", "x": 600, "y": 100,
+      "config": { "connection": "target_db", "table": "dim_user", "truncate": false,
+        "fieldStream": ["id","name"], "fieldDatabase": ["user_id","user_name"] } }
+  ],
+  "hops": [
+    { "from": "读取用户CSV", "to": "选择关键字段" },
+    { "from": "选择关键字段", "to": "写入用户表" }
+  ]
+}
+```
+
+- `steps[].name`：画布节点唯一标识，hops 通过它引用
+- `steps[].type`：映射到 Kettle step 插件 id
+- `steps[].config`：该 step 的参数，不同 type 结构不同
+- `hops[]`：对应 Kettle 的 TransHopMeta 连线
+
+## 当前支持的 step 类型
+
+| type | 说明 | config 字段 |
+|---|---|---|
+| `TableInput` | 表输入 | `connection`, `sql` |
+| `CsvInput` | CSV 输入 | `filename`, `delimiter`, `enclosure`, `header`, `encoding`, `fields:[{name,type,length,precision,format}]` |
+| `SelectValues` | 字段选择 | `fields: []` |
+| `WriteToLog` | 写日志 | `fields: []` |
+| `TableOutput` | 表输出 | `connection`, `table`, `truncate`, `commitSize`, `fieldStream:[]`, `fieldDatabase:[]` |
+
+字段 `type` 支持：`String`/`Integer`/`Number`/`BigNumber`/`Date`/`Boolean`/`Binary`（大小写不敏感，含常见别名）。
+
+## 关键实现说明
+
+- **不手工拼 XML**：用 Kettle 原生 Java API 构建 `TransMeta`，由 `getXML()` 序列化，天然保证 `.ktr` 合法、可被 Spoon 打开。
+- **字段类型用内置映射表**：`ValueMetaFactory.getIdForValueMeta()` 依赖插件注册，在 Kettle 未初始化时全部返回 0，故翻译器内置类型映射，独立场景也正确。
+- **依赖与冲突处理**：Spring Boot 依赖由 Maven 解析；运行时 classpath 排除 Kettle 自带的旧 `validation-api-1.0`/`jackson-2.9`/`log4j`，统一用 Spring Boot 管理版本，避免 `NoClassDefFoundError: ParameterNameProvider`。
+- **Karaf/OSGI 非致命**：`KettleEnvironment.init()` 的 Karaf 报错降级为告警（内置 step 不依赖 OSGI），并在 `KETTLE_HOME` 下启动以定位 `system/karaf`。
+
+## 如何扩展新 step
+
+1. 在 `TransMetaBuilder.buildStep()` 的 switch 里加一个 case
+2. 用 Kettle 原生 `XxxMeta` 类构建（先 `javap` 确认 setXxx 方法签名）
+3. 在 `SUPPORTED_STEPS` 里登记，供前端查询可用组件
+4. 前端为每个 type 提供对应的动态配置表单
+
+## 下一步（接入 Web 版）
+
+1. 前端画布（React Flow / AntV X6）输出上述 JSON 协议，调用 `POST /api/trans/build`
+2. 生成的 `.ktr` 交给 Carte 的 `/kettle/executeTrans` 执行
+3. 增加作业（`.kjb`）支持与更多 step
+4. 加权限、多租户、审计（放在 Spring Boot 服务层）
