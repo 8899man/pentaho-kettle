@@ -1,0 +1,15 @@
+{
+  "name": "demo_job_with_branch",
+  "entries": [
+    { "name": "开始", "type": "Start", "x": 60, "y": 160, "config": {} },
+    { "name": "转换A", "type": "Trans", "x": 280, "y": 160,
+      "config": { "filename": "${KETTLE_HOME}/output/demo_trans.ktr", "transname": "demo_trans" } },
+    { "name": "成功", "type": "Success", "x": 520, "y": 80, "config": {} },
+    { "name": "失败汇合", "type": "Dummy", "x": 520, "y": 240, "config": {} }
+  ],
+  "hops": [
+    { "from": "开始", "to": "转换A", "condition": "unconditional" },
+    { "from": "转换A", "to": "成功", "condition": "true" },
+    { "from": "转换A", "to": "失败汇合", "condition": "false" }
+  ]
+}

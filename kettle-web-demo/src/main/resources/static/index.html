@@ -192,6 +192,7 @@
   <button class="btn" id="btnConn">🔗 连接管理</button>
   <button class="btn" id="btnSave">💾 保存</button>
   <button class="btn" id="btnOpen">📂 打开</button>
+  <button class="btn" id="btnJob">🗂 作业</button>
   <div class="spacer"></div>
   <div class="api-badge"><span id="apiDot" class="dot"></span><span id="apiText">未连接</span></div>
   <button class="btn" id="btnImport">导入 JSON</button>
@@ -246,6 +247,26 @@
     <div class="panel-title">属性配置</div>
     <div class="empty">选中画布上的节点<br>即可配置该步骤参数</div>
   </aside>
+</div>
+
+<!-- 作业（.kjb）构建弹层：轻量 JSON 编辑器 -->
+<div class="overlay" id="jobOverlay">
+  <div class="modal" style="width:720px">
+    <div class="modal-h"><b>作业设计器（.kjb）</b><span class="muted" style="margin-left:12px;font-size:11px">编辑作业 JSON → 生成可被 Spoon 打开的 .kjb</span><span class="x" id="jobClose">×</span></div>
+    <div class="modal-b">
+      <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center">
+        <button class="mini-btn" id="jobLoadSimple">加载示例：串联转换</button>
+        <button class="mini-btn" id="jobLoadBranch">加载示例：条件分支</button>
+        <span class="muted" style="font-size:11px">entry 类型：Start / Trans / Success / Dummy；hop 条件：unconditional / true / false</span>
+      </div>
+      <textarea id="jobJson" spellcheck="false" style="width:100%;height:340px;background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--fg);font-family:ui-monospace,Menlo,monospace;font-size:12px;padding:10px;resize:vertical"></textarea>
+      <div id="jobResult" class="muted" style="font-size:11px;margin-top:8px;white-space:pre-wrap"></div>
+    </div>
+    <div class="modal-f">
+      <button class="btn" id="jobDownload" disabled>下载 .kjb</button>
+      <button class="btn primary" id="jobBuildBtn">⚙ 生成 .kjb</button>
+    </div>
+  </div>
 </div>
 
 <!-- 元数据仓库（打开已保存转换）弹层 -->
@@ -840,6 +861,62 @@ $('metaRows').onclick=async e=>{
       else toast('删除失败：'+d.message,'err');
     }catch(err){toast('无法连接 API','err');}
   }
+};
+
+// ============ 作业（.kjb）构建 ============
+const JOB_SIMPLE={
+  name:'demo_web_job',
+  entries:[
+    {name:'开始',type:'Start',x:80,y:120,config:{}},
+    {name:'执行数据转换',type:'Trans',x:300,y:120,config:{filename:'${KETTLE_HOME}/output/demo_trans.ktr',transname:'demo_trans'}},
+    {name:'成功结束',type:'Success',x:540,y:120,config:{}}
+  ],
+  hops:[
+    {from:'开始',to:'执行数据转换',condition:'unconditional'},
+    {from:'执行数据转换',to:'成功结束',condition:'true'}
+  ]
+};
+const JOB_BRANCH={
+  name:'demo_job_with_branch',
+  entries:[
+    {name:'开始',type:'Start',x:60,y:160,config:{}},
+    {name:'转换A',type:'Trans',x:280,y:160,config:{filename:'${KETTLE_HOME}/output/demo_trans.ktr',transname:'demo_trans'}},
+    {name:'成功',type:'Success',x:520,y:80,config:{}},
+    {name:'失败汇合',type:'Dummy',x:520,y:240,config:{}}
+  ],
+  hops:[
+    {from:'开始',to:'转换A',condition:'unconditional'},
+    {from:'转换A',to:'成功',condition:'true'},
+    {from:'转换A',to:'失败汇合',condition:'false'}
+  ]
+};
+let jobXml=null;
+$('btnJob').onclick=()=>{$('jobOverlay').classList.add('show');if(!$('jobJson').value.trim()){$('jobJson').value=JSON.stringify(JOB_SIMPLE,null,2);}};
+$('jobClose').onclick=()=>$('jobOverlay').classList.remove('show');
+$('jobLoadSimple').onclick=()=>{$('jobJson').value=JSON.stringify(JOB_SIMPLE,null,2);};
+$('jobLoadBranch').onclick=()=>{$('jobJson').value=JSON.stringify(JOB_BRANCH,null,2);};
+$('jobBuildBtn').onclick=async()=>{
+  let spec;try{spec=JSON.parse($('jobJson').value);}catch(err){$('jobResult').innerHTML='<span class="err">JSON 解析失败：'+esc(err.message)+'</span>';return;}
+  const btn=$('jobBuildBtn');btn.disabled=true;btn.textContent='构建中…';
+  $('jobResult').textContent='正在调用 '+API_BASE+'/api/job/build …';
+  try{
+    const resp=await fetch(API_BASE+'/api/job/build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spec)});
+    const d=await resp.json();
+    if(d.success&&d.data){
+      jobXml=d.data.xml;
+      $('jobDownload').disabled=false;
+      $('jobResult').innerHTML=`<span class="ok">✓ 构建成功</span> 作业名: ${esc(d.data.name)} · 作业项: ${d.data.stepCount} · 连线: ${d.data.hopCount} · XML: ${(d.data.xml||'').length} 字节<br>`+
+        `<span class="muted">落盘: ${esc(d.data.savedPath||'（未落盘）')}</span>`;
+      toast('作业 .kjb 生成成功','ok');
+    }else{$('jobResult').innerHTML='<span class="err">✗ 构建失败</span> '+esc(d.message);toast('构建失败','err');}
+  }catch(err){$('jobResult').innerHTML='<span class="err">✗ 无法连接 API</span> '+esc(err.message);toast('无法连接 API','err');}
+  finally{btn.disabled=false;btn.textContent='⚙ 生成 .kjb';}
+};
+$('jobDownload').onclick=()=>{
+  if(!jobXml)return;
+  const blob=new Blob([jobXml],{type:'application/xml'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=(JSON.parse($('jobJson').value).name||'job')+'.kjb';a.click();URL.revokeObjectURL(a.href);
 };
 
 // 示例（对应 demo-csv-to-table.json）

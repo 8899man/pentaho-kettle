@@ -1,0 +1,13 @@
+{
+  "name": "demo_web_job",
+  "entries": [
+    { "name": "开始", "type": "Start", "x": 80, "y": 120, "config": {} },
+    { "name": "执行数据转换", "type": "Trans", "x": 300, "y": 120,
+      "config": { "filename": "${KETTLE_HOME}/output/demo_trans.ktr", "transname": "demo_trans" } },
+    { "name": "成功结束", "type": "Success", "x": 540, "y": 120, "config": {} }
+  ],
+  "hops": [
+    { "from": "开始", "to": "执行数据转换", "condition": "unconditional" },
+    { "from": "执行数据转换", "to": "成功结束", "condition": "true" }
+  ]
+}

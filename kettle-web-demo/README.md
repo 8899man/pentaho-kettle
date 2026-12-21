@@ -13,6 +13,7 @@
 4. **执行引擎接入**：画布可直接运行转换，实时看到状态、统计、日志与结果数据（本地 Kettle `Trans` API，零额外服务）
 5. **元数据持久化**：画布转换保存到后端仓库，支持列出/打开/重命名/删除/下载，刷新不丢失，按租户目录隔离
 6. **step 扩展**：从 6 类扩展到 10 类，新增 CsvOutput、FilterRows、SortRows、ExcelInput，覆盖过滤/排序/文件输出/Excel 场景
+7. **作业（.kjb）支持**：把作业 JSON 翻译成 Kettle JobMeta，支持串联转换与条件分支，生成可被 Spoon 打开的 `.kjb`
 
 ## 目录结构
 
@@ -35,7 +36,11 @@ kettle-web-demo/
 │   ├── api/MetaController.java        # REST：元数据 CRUD / 下载
 │   ├── model/TransformationSpec.java # 前端 JSON 对应的纯数据模型（与 Kettle 解耦）
 │   ├── model/MetaRecord.java          # 元数据记录（spec + 元信息 + ktr 路径）
-│   └── builder/TransMetaBuilder.java # 核心翻译器：JSON -> Kettle TransMeta
+│   ├── model/JobSpec.java             # 作业定义纯数据模型（.kjb）
+│   ├── builder/TransMetaBuilder.java # 核心翻译器：JSON -> Kettle TransMeta
+│   ├── builder/JobMetaBuilder.java    # 作业翻译器：JobSpec -> Kettle JobMeta
+│   ├── service/JobBuildService.java   # 服务层：作业构建 + 可选落盘
+│   └── api/JobController.java         # REST：作业构建 / 作业项列表
 ├── src/main/resources/
 │   ├── application.properties
 │   ├── static/index.html            # 前端画布原型（零外部依赖，单文件）
@@ -72,6 +77,7 @@ kettle-web-demo/
 - **运行转换**：点「▶ 运行」直接执行当前转换，控制台分「日志/结果/输出」三栏展示状态、行数统计、逐步日志与结果数据表格
 - **运行示例**：点「运行示例」一键加载内存数据源转换（RowGenerator → WriteToLog）并自动执行，无需任何数据库/文件即可体验完整链路
 - **保存 / 打开**：点「💾 保存」把当前画布存入后端元数据仓库（新建或覆盖更新）；点「📂 打开」列出已保存转换，支持打开、下载 `.ktr`、删除。数据落在 `output/metadata/{租户}/`，刷新页面不丢失
+- **作业设计器**：点「🗂 作业」打开作业面板，编辑作业 JSON（或加载示例），点「生成 .kjb」调用后端翻译并下载 `.kjb`
 - **画布操作**：节点/连线选中后按 Delete 删除；右下角缩放/复位；空白处拖动平移
 
 原型为零外部依赖的单文件 HTML（原生 JS + SVG），不依赖 React Flow / CDN。
@@ -79,6 +85,35 @@ kettle-web-demo/
 ### 执行引擎说明
 
 执行走**本地 Kettle `Trans` Java API**（服务内已嵌引擎，无需单独启动 Carte 服务）：`TransMeta → new Trans() → execute() → waitUntilFinished()`，同步返回。日志通过 `KettleLogStore` 按执行通道捕获；行数统计优先取 `Result`，为 0 时从日志的「完成处理」行解析兜底。演示场景用 `RowGenerator`（内存数据源）避免依赖真实数据库/文件。
+
+## 作业（.kjb）支持
+
+作业由若干 entry 组成，用 hop 连接，可串联多个转换并做条件分支。前端点「🗂 作业」进入作业面板，或直接调 API：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/api/job/build` | 作业 JSON → 生成 `.kjb`，返回 XML + 元数据 |
+| `GET` | `/api/job/entries` | 返回支持的作业项类型 |
+
+支持的作业项：`Start` / `Trans`（运行 `.ktr`）/ `Success` / `Dummy`。hop 的 `condition` 支持 `unconditional` / `true` / `false`，分别对应无条件、成功、失败连线。作业 JSON 示例：
+
+```json
+{
+  "name": "demo_web_job",
+  "entries": [
+    { "name": "开始", "type": "Start", "x": 80, "y": 120, "config": {} },
+    { "name": "执行转换", "type": "Trans", "x": 300, "y": 120,
+      "config": { "filename": "/path/to/demo_trans.ktr", "transname": "demo_trans" } },
+    { "name": "成功", "type": "Success", "x": 540, "y": 120, "config": {} }
+  ],
+  "hops": [
+    { "from": "开始", "to": "执行转换", "condition": "unconditional" },
+    { "from": "执行转换", "to": "成功", "condition": "true" }
+  ]
+}
+```
+
+示例文件：`demo-job.json`（串联）、`demo-job-branch.json`（含 true/false 分支）。构建用 `JobMeta` 原生 API，`getXML()` 输出的 `.kjb` 可被 Spoon 直接打开。当前版本聚焦 `.kjb` **生成**；作业**执行**需在完整 Kettle 环境用 Kitchen 运行（本 Demo 的降级初始化未加载 OSGI，且作业执行依赖真实 `.ktr` 路径）。
 
 ## 二、启动 REST API（推荐）
 
@@ -101,6 +136,8 @@ export KETTLE_HOME=/path/to/data-integration   # 可选
 | `PUT` | `/api/meta/{id}/rename?name=` | 重命名 |
 | `DELETE` | `/api/meta/{id}` | 删除 |
 | `GET` | `/api/meta/{id}/ktr` | 下载已保存转换的 `.ktr` |
+| `POST` | `/api/job/build` | 作业 JSON → 生成 `.kjb` |
+| `GET` | `/api/job/entries` | 返回支持的作业项类型 |
 
 调用示例：
 
@@ -233,6 +270,6 @@ curl -X POST http://localhost:8080/api/trans/build \
 待办：
 1. ~~元数据持久化~~ ✅ 已完成：转换/连接存库，支持列出、打开、重命名、删除、下载（刷新不丢失）
 2. ~~扩展更多 step~~ ✅ 已完成：CsvOutput、FilterRows、SortRows、ExcelInput（共 10 类）
-3. 增加作业（`.kjb`）支持：串联多个转换 + 条件分支
+3. ~~增加作业（`.kjb`）支持~~ ✅ 已完成：串联转换 + true/false 条件分支，生成合法 `.kjb`
 4. 异步执行 + 进度轮询（长转换场景，当前为同步执行）
 5. 权限、多租户、审计（放在 Spring Boot 服务层）
