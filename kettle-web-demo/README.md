@@ -6,11 +6,12 @@
 浏览器画布产出 JSON  →  后端翻译成 Kettle TransMeta  →  生成可被 Spoon/Carte 执行的 .ktr
 ```
 
-已完成四件事：
+已完成五件事：
 1. **命令行 Demo**：`KettleJsonDemo` 读 JSON → 生成 `.ktr` → 回读验证
 2. **Spring Boot REST API**：把翻译器封装成 HTTP 服务，前端可直接调用
 3. **前端画布原型**：单文件 HTML 可视化设计器，拖拽编排 → 调用 API → 生成/下载 `.ktr`
 4. **执行引擎接入**：画布可直接运行转换，实时看到状态、统计、日志与结果数据（本地 Kettle `Trans` API，零额外服务）
+5. **元数据持久化**：画布转换保存到后端仓库，支持列出/打开/重命名/删除/下载，刷新不丢失，按租户目录隔离
 
 ## 目录结构
 
@@ -29,7 +30,10 @@ kettle-web-demo/
 │   │   └── WebConfig.java           # CORS：允许 file:// 直开画布时跨域调 API
 │   ├── service/TransBuildService.java # 服务层：构建 + 可选落盘
 │   ├── service/TransExecService.java  # 服务层：Kettle Trans API 执行 + 日志/结果收集
+│   ├── service/MetadataStore.java     # 服务层：元数据仓库（分租户持久化转换定义）
+│   ├── api/MetaController.java        # REST：元数据 CRUD / 下载
 │   ├── model/TransformationSpec.java # 前端 JSON 对应的纯数据模型（与 Kettle 解耦）
+│   ├── model/MetaRecord.java          # 元数据记录（spec + 元信息 + ktr 路径）
 │   └── builder/TransMetaBuilder.java # 核心翻译器：JSON -> Kettle TransMeta
 ├── src/main/resources/
 │   ├── application.properties
@@ -63,6 +67,7 @@ kettle-web-demo/
 - **生成 ktr**：点「⚡ 生成 .ktr」调用后端，控制台显示结果并可下载 `.ktr`
 - **运行转换**：点「▶ 运行」直接执行当前转换，控制台分「日志/结果/输出」三栏展示状态、行数统计、逐步日志与结果数据表格
 - **运行示例**：点「运行示例」一键加载内存数据源转换（RowGenerator → WriteToLog）并自动执行，无需任何数据库/文件即可体验完整链路
+- **保存 / 打开**：点「💾 保存」把当前画布存入后端元数据仓库（新建或覆盖更新）；点「📂 打开」列出已保存转换，支持打开、下载 `.ktr`、删除。数据落在 `output/metadata/{租户}/`，刷新页面不丢失
 - **画布操作**：节点/连线选中后按 Delete 删除；右下角缩放/复位；空白处拖动平移
 
 原型为零外部依赖的单文件 HTML（原生 JS + SVG），不依赖 React Flow / CDN。
@@ -86,6 +91,12 @@ export KETTLE_HOME=/path/to/data-integration   # 可选
 | `GET` | `/api/trans/steps` | 返回支持的 step 类型（供前端渲染组件面板） |
 | `POST` | `/api/trans/build` | 前端 JSON → 生成 `.ktr`，返回 XML + 元数据 |
 | `POST` | `/api/trans/execute` | 前端 JSON → 用 Kettle 引擎执行，返回状态/统计/日志/结果行 |
+| `GET` | `/api/meta/list` | 列出已保存的转换（租户隔离） |
+| `GET` | `/api/meta/{id}` | 打开单个转换完整定义 |
+| `POST` | `/api/meta/save?id=` | 保存转换（id 为空新建，非空更新） |
+| `PUT` | `/api/meta/{id}/rename?name=` | 重命名 |
+| `DELETE` | `/api/meta/{id}` | 删除 |
+| `GET` | `/api/meta/{id}/ktr` | 下载已保存转换的 `.ktr` |
 
 调用示例：
 
@@ -118,7 +129,7 @@ curl -X POST http://localhost:8080/api/trans/build \
 
 参数错误（如不支持的 step）返回 HTTP 400 + `success:false`；引擎内部错误返回 500。
 
-配置（`application.properties`）：`kettle.web.save-to-disk` 控制是否落盘，`kettle.web.output-dir` 指定目录。
+配置（`application.properties`）：`kettle.web.save-to-disk` 控制是否落盘，`kettle.web.output-dir` 指定目录，`kettle.web.meta-dir` 指定元数据仓库根目录（默认 `output/metadata`，按 `X-Tenant-Id` 请求头分租户子目录，缺省 `default`）。首次启动自动导入 3 个内置示例到 default 租户。
 
 ## 三、运行命令行 Demo
 
@@ -204,7 +215,7 @@ curl -X POST http://localhost:8080/api/trans/build \
 - ✅ 执行引擎接入：`POST /api/trans/execute` 本地执行，画布展示日志/结果
 
 待办：
-1. 元数据持久化：转换/连接存库，支持列出、打开、重命名（刷新不丢失）
+1. ~~元数据持久化~~ ✅ 已完成：转换/连接存库，支持列出、打开、重命名、删除、下载（刷新不丢失）
 2. 扩展更多 step（CsvOutput、FilterRows、ExcelInput 等）
 3. 增加作业（`.kjb`）支持：串联多个转换 + 条件分支
 4. 异步执行 + 进度轮询（长转换场景，当前为同步执行）

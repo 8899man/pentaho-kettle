@@ -186,6 +186,8 @@
   <button class="btn" id="btnSample">加载示例</button>
   <button class="btn" id="btnSampleRun">运行示例</button>
   <button class="btn" id="btnConn">🔗 连接管理</button>
+  <button class="btn" id="btnSave">💾 保存</button>
+  <button class="btn" id="btnOpen">📂 打开</button>
   <div class="spacer"></div>
   <div class="api-badge"><span id="apiDot" class="dot"></span><span id="apiText">未连接</span></div>
   <button class="btn" id="btnImport">导入 JSON</button>
@@ -240,6 +242,20 @@
     <div class="panel-title">属性配置</div>
     <div class="empty">选中画布上的节点<br>即可配置该步骤参数</div>
   </aside>
+</div>
+
+<!-- 元数据仓库（打开已保存转换）弹层 -->
+<div class="overlay" id="metaOverlay">
+  <div class="modal">
+    <div class="modal-h"><b>已保存的转换</b><span class="muted" style="margin-left:12px;font-size:11px">保存在后端 output/metadata，刷新不丢失</span><span class="x" id="metaClose">×</span></div>
+    <div class="modal-b">
+      <table class="conn">
+        <thead><tr><th>名称</th><th style="width:70px">步骤数</th><th style="width:150px">更新时间</th><th style="width:110px">操作</th></tr></thead>
+        <tbody id="metaRows"><tr><td colspan="4" class="muted">加载中…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="modal-f"><button class="btn primary" id="metaDone">关闭</button></div>
+  </div>
 </div>
 
 <!-- 连接管理弹层 -->
@@ -326,7 +342,8 @@ const FALLBACK_STEPS = {
 // ============ 状态 ============
 const state = {
   name:'my_transformation', connections:[], steps:[], hops:[],
-  selectedNode:null, selectedHop:null, supported:{}, zoom:1, lastXml:null
+  selectedNode:null, selectedHop:null, supported:{}, zoom:1, lastXml:null,
+  metaId:null, tenant:'default'
 };
 let nodeSeq = 0, uidSeq = 0;
 const uid = () => ++uidSeq;
@@ -664,6 +681,70 @@ $('fileInput').onchange=e=>{
   const r=new FileReader();
   r.onload=()=>{try{loadSpec(JSON.parse(r.result));toast('导入成功','ok');}catch(err){toast('JSON 解析失败','err');}};
   r.readAsText(f);
+};
+
+// ============ 元数据仓库：保存 / 打开 / 列表 ============
+function metaHeaders(){return {'Content-Type':'application/json','X-Tenant-Id':state.tenant};}
+$('btnSave').onclick=async()=>{
+  const spec=buildSpec();
+  if(!spec.steps.length){toast('画布为空，请先添加步骤','err');return;}
+  const btn=$('btnSave');btn.disabled=true;btn.textContent='保存中…';
+  try{
+    const url=API_BASE+'/api/meta/save'+(state.metaId?('?id='+encodeURIComponent(state.metaId)):'');
+    const resp=await fetch(url,{method:'POST',headers:metaHeaders(),body:JSON.stringify(spec)});
+    const d=await resp.json();
+    if(d.success&&d.data){
+      state.metaId=d.data.id;
+      toast('已保存：'+d.data.name+'（'+(state.metaId?'更新':'新建')+'）','ok');
+      log('<span class="ok">✓ 已保存到元数据仓库</span> id='+esc(d.data.id)+' · '+esc(d.data.ktrPath||'')+' <span class="muted">（可点「打开」随时取回）</span>');
+    }else{toast('保存失败：'+d.message,'err');}
+  }catch(err){toast('无法连接 API','err');}
+  finally{btn.disabled=false;btn.textContent='💾 保存';}
+};
+async function loadMetaList(){
+  const tb=$('metaRows');
+  tb.innerHTML='<tr><td colspan="4" class="muted">加载中…</td></tr>';
+  try{
+    const resp=await fetch(API_BASE+'/api/meta/list',{headers:metaHeaders()});
+    const d=await resp.json();
+    if(!d.success){tb.innerHTML='<tr><td colspan="4" class="err">加载失败：'+esc(d.message)+'</td></tr>';return;}
+    const list=d.data||[];
+    if(!list.length){tb.innerHTML='<tr><td colspan="4" class="muted">还没有保存的转换。点「💾 保存」创建第一个。</td></tr>';return;}
+    tb.innerHTML=list.map(r=>{
+      const ts=r.updatedAt?new Date(r.updatedAt).toLocaleString('zh-CN'):'-';
+      const cnt=r.spec&&r.spec.steps?r.spec.steps.length:0;
+      return `<tr data-id="${esc(r.id)}"><td>${esc(r.name)}</td><td>${cnt}</td><td class="muted">${esc(ts)}</td>`+
+        `<td><button class="mini-btn act-open">打开</button> `+
+        `<button class="mini-btn act-ktr">.ktr</button> `+
+        `<button class="mini-btn act-del">删除</button></td></tr>`;
+    }).join('');
+  }catch(err){tb.innerHTML='<tr><td colspan="4" class="err">无法连接 API：'+esc(err.message)+'</td></tr>';}
+}
+$('btnOpen').onclick=()=>{$('metaOverlay').classList.add('show');loadMetaList();};
+$('metaClose').onclick=$('metaDone').onclick=()=>$('metaOverlay').classList.remove('show');
+$('metaRows').onclick=async e=>{
+  const tr=e.target.closest('tr[data-id]');if(!tr)return;
+  const id=tr.getAttribute('data-id');
+  if(e.target.classList.contains('act-open')){
+    try{
+      const resp=await fetch(API_BASE+'/api/meta/'+encodeURIComponent(id),{headers:metaHeaders()});
+      const d=await resp.json();
+      if(d.success&&d.data&&d.data.spec){
+        state.metaId=d.data.id;loadSpec(d.data.spec);
+        $('metaOverlay').classList.remove('show');toast('已打开：'+d.data.name,'ok');
+      }else toast('打开失败：'+d.message,'err');
+    }catch(err){toast('无法连接 API','err');}
+  }else if(e.target.classList.contains('act-ktr')){
+    window.open(API_BASE+'/api/meta/'+encodeURIComponent(id)+'/ktr','_blank');
+  }else if(e.target.classList.contains('act-del')){
+    if(!confirm('确定删除该转换？'))return;
+    try{
+      const resp=await fetch(API_BASE+'/api/meta/'+encodeURIComponent(id),{method:'DELETE',headers:metaHeaders()});
+      const d=await resp.json();
+      if(d.success){if(state.metaId===id)state.metaId=null;loadMetaList();toast('已删除','ok');}
+      else toast('删除失败：'+d.message,'err');
+    }catch(err){toast('无法连接 API','err');}
+  }
 };
 
 // 示例（对应 demo-csv-to-table.json）

@@ -1,0 +1,81 @@
+{
+  "id" : "1797873260943-b294a074",
+  "name" : "csv_to_table_etl",
+  "createdAt" : 1797873260943,
+  "updatedAt" : 1797873260943,
+  "spec" : {
+    "name" : "csv_to_table_etl",
+    "steps" : [ {
+      "name" : "读取用户CSV",
+      "type" : "CsvInput",
+      "x" : 100,
+      "y" : 100,
+      "config" : {
+        "filename" : "/data/input/users.csv",
+        "delimiter" : ",",
+        "enclosure" : "\"",
+        "header" : true,
+        "encoding" : "UTF-8",
+        "fields" : [ {
+          "name" : "id",
+          "type" : "Integer",
+          "length" : 10
+        }, {
+          "name" : "name",
+          "type" : "String",
+          "length" : 100
+        }, {
+          "name" : "email",
+          "type" : "String",
+          "length" : 200
+        }, {
+          "name" : "age",
+          "type" : "Integer",
+          "length" : 3
+        }, {
+          "name" : "created_at",
+          "type" : "Date",
+          "format" : "yyyy-MM-dd"
+        } ]
+      }
+    }, {
+      "name" : "选择关键字段",
+      "type" : "SelectValues",
+      "x" : 350,
+      "y" : 100,
+      "config" : {
+        "fields" : [ "id", "name", "email" ]
+      }
+    }, {
+      "name" : "写入用户表",
+      "type" : "TableOutput",
+      "x" : 600,
+      "y" : 100,
+      "config" : {
+        "connection" : "target_db",
+        "table" : "dim_user",
+        "truncate" : false,
+        "commitSize" : 1000,
+        "fieldStream" : [ "id", "name", "email" ],
+        "fieldDatabase" : [ "user_id", "user_name", "user_email" ]
+      }
+    } ],
+    "hops" : [ {
+      "from" : "读取用户CSV",
+      "to" : "选择关键字段"
+    }, {
+      "from" : "选择关键字段",
+      "to" : "写入用户表"
+    } ],
+    "connections" : [ {
+      "name" : "target_db",
+      "type" : "MYSQL",
+      "host" : "localhost",
+      "port" : "3306",
+      "database" : "etl_demo",
+      "user" : "root",
+      "password" : "password"
+    } ]
+  },
+  "ktrPath" : "1797873260943-b294a074.ktr"
+}

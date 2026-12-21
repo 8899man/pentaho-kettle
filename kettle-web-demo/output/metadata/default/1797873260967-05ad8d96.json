@@ -1,0 +1,49 @@
+{
+  "id" : "1797873260967-05ad8d96",
+  "name" : "demo_memory_execute",
+  "createdAt" : 1797873260967,
+  "updatedAt" : 1797873260967,
+  "spec" : {
+    "name" : "demo_memory_execute",
+    "steps" : [ {
+      "name" : "生成3行测试数据",
+      "type" : "RowGenerator",
+      "x" : 100,
+      "y" : 120,
+      "config" : {
+        "limit" : "3",
+        "fields" : [ {
+          "name" : "id",
+          "type" : "Integer",
+          "value" : "1",
+          "length" : 10
+        }, {
+          "name" : "user_name",
+          "type" : "String",
+          "value" : "alice",
+          "length" : 50
+        }, {
+          "name" : "score",
+          "type" : "Number",
+          "value" : "95.5",
+          "length" : 10,
+          "precision" : 2
+        } ]
+      }
+    }, {
+      "name" : "输出到日志",
+      "type" : "WriteToLog",
+      "x" : 380,
+      "y" : 120,
+      "config" : {
+        "fields" : [ "id", "user_name", "score" ]
+      }
+    } ],
+    "hops" : [ {
+      "from" : "生成3行测试数据",
+      "to" : "输出到日志"
+    } ],
+    "connections" : [ ]
+  },
+  "ktrPath" : "1797873260967-05ad8d96.ktr"
+}

@@ -69,5 +69,6 @@ echo "==> 启动 Kettle Web API (http://localhost:8080)..."
 cd "$KETTLE_HOME"
 exec java \
   -Dkettle.web.output-dir="$PROJECT_DIR/output/api" \
+  -Dkettle.web.meta-dir="$PROJECT_DIR/output/metadata" \
   -Dserver.port=8080 \
   -cp "$FULL_CP" com.demo.kettle.KettleWebApiApplication

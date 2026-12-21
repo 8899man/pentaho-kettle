@@ -1,10 +1,12 @@
 package com.demo.kettle;
 
+import com.demo.kettle.service.MetadataStore;
 import org.pentaho.di.core.KettleEnvironment;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.ConfigurableApplicationContext;
 
 import javax.annotation.PostConstruct;
 
@@ -18,7 +20,13 @@ public class KettleWebApiApplication {
     private static final Logger log = LoggerFactory.getLogger(KettleWebApiApplication.class);
 
     public static void main(String[] args) {
-        SpringApplication.run(KettleWebApiApplication.class, args);
+        ConfigurableApplicationContext ctx = SpringApplication.run(KettleWebApiApplication.class, args);
+        // 首次启动把内置示例导入元数据仓库，画布「打开」列表开箱即用
+        try {
+            ctx.getBean(MetadataStore.class).importBuiltinExamples();
+        } catch (Exception e) {
+            log.warn("导入内置示例失败（不影响服务）: {}", e.getMessage());
+        }
     }
 
     @PostConstruct
