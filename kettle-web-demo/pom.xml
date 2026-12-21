@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>2.7.18</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.demo</groupId>
+  <artifactId>kettle-web-api</artifactId>
+  <version>1.0.0</version>
+  <name>kettle-web-api</name>
+  <description>REST API wrapper for Kettle TransMetaBuilder (Web Kettle PoC)</description>
+
+  <properties>
+    <java.version>1.8</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+  </dependencies>
+
+  <!--
+    说明：本项目的 Kettle 依赖不走 Maven 解析（Kettle 9.2 未发布到 Maven Central）。
+    运行时由 build-api.sh 把本地 $KETTLE_HOME/lib 下的 jar 追加到 classpath，
+    并通过排除 Kettle 自带的旧版 Jackson，统一使用 Spring Boot 2.7 管理的 2.13.x。
+    pom 本身仅用于让 Maven 解析并下载 Spring Boot Web 依赖树。
+  -->
+</project>
