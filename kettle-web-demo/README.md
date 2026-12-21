@@ -153,7 +153,7 @@ curl -H 'X-API-Key: demo-key' http://localhost:8080/api/meta/list     # 200
 curl http://localhost:8080/api/meta/list                              # 401
 ```
 
-> 注：鉴权开启时，前端「下载 .ktr」用的是 `window.open`（无法自定义请求头）会 401，需用 `curl -H 'X-API-Key: ...'` 下载。
+> 注：前端「下载 .ktr」采用 `fetch + blob` 并注入 `X-API-Key`/`X-Tenant-Id`，鉴权开启时同样可用；命令行下载可用 `curl -H 'X-API-Key: ...'`。
 
 ## 二、启动 REST API（推荐）
 
@@ -309,9 +309,11 @@ curl -X POST http://localhost:8080/api/trans/build \
 - ✅ 前端画布输出 JSON 协议，调用 `POST /api/trans/build` 生成 `.ktr`
 - ✅ 执行引擎接入：`POST /api/trans/execute` 本地执行，画布展示日志/结果
 
-待办：
-1. ~~元数据持久化~~ ✅ 已完成：转换/连接存库，支持列出、打开、重命名、删除、下载（刷新不丢失）
-2. ~~扩展更多 step~~ ✅ 已完成：CsvOutput、FilterRows、SortRows、ExcelInput（共 10 类）
-3. ~~增加作业（`.kjb`）支持~~ ✅ 已完成：串联转换 + true/false 条件分支，生成合法 `.kjb`
-4. ~~异步执行 + 进度轮询~~ ✅ 已完成：线程池异步提交 + 进度/滚动日志轮询，前端异步运行按钮
-5. ~~权限、多租户、审计~~ ✅ 已完成：API Key 鉴权 + token 绑定租户 + 审计日志
+已完成清单：
+1. 元数据持久化：转换/连接存库，支持列出、打开、重命名、删除、下载（刷新不丢失）
+2. 扩展更多 step：CsvOutput、FilterRows、SortRows、ExcelInput（共 10 类）
+3. 作业（`.kjb`）支持：串联转换 + true/false 条件分支，生成合法 `.kjb`
+4. 异步执行 + 进度轮询：线程池异步提交 + 进度/滚动日志轮询，前端异步运行按钮
+5. 权限、多租户、审计：API Key 鉴权 + token 绑定租户 + 审计日志
+
+后续可拓展方向：调度（quartz / cron）、数据库连接管理 UI、step 插件化加载、结果集分页与大数据量流式输出。

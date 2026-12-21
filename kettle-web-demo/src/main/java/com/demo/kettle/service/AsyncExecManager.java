@@ -18,6 +18,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +42,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class AsyncExecManager {
 
     private static final Logger log = LoggerFactory.getLogger(AsyncExecManager.class);
+    private static final Pattern STEP_STATS = Pattern.compile(
+            "完成处理 \\(I=(\\d+), O=(\\d+), R=(\\d+), W=(\\d+), U=(\\d+), E=(\\d+)\\)");
 
     private final ConcurrentHashMap<String, ExecStatus> tasks = new ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newCachedThreadPool(r -> {
@@ -133,6 +137,7 @@ public class AsyncExecManager {
             er.setLinesOutput(result.getNrLinesOutput());
             er.setLinesUpdated(result.getNrLinesUpdated());
             collectResultRows(trans, er);
+            applyStatsFromLogs(st, er);
             er.setError(er.isSuccess() ? null : "转换执行失败，请查看日志中的错误行");
             er.setDurationMs(System.currentTimeMillis() - st.getSubmittedAt());
 
@@ -181,6 +186,26 @@ public class AsyncExecManager {
         synchronized (st.getLogs()) {
             st.getLogs().add(line);
         }
+    }
+
+    /** 与同步执行一致：Result 汇总为 0 时，从日志的「完成处理」行解析逐步统计兜底 */
+    private void applyStatsFromLogs(ExecStatus st, ExecResult er) {
+        long read = 0, written = 0, output = 0, updated = 0;
+        synchronized (st.getLogs()) {
+            for (String line : st.getLogs()) {
+                Matcher m = STEP_STATS.matcher(line);
+                if (m.find()) {
+                    read += Long.parseLong(m.group(3));
+                    written += Long.parseLong(m.group(4));
+                    output += Long.parseLong(m.group(2));
+                    updated += Long.parseLong(m.group(5));
+                }
+            }
+        }
+        if (er.getLinesWritten() == 0 && written > 0) er.setLinesWritten(written);
+        if (er.getLinesRead() == 0 && read > 0) er.setLinesRead(read);
+        if (er.getLinesOutput() == 0 && output > 0) er.setLinesOutput(output);
+        if (er.getLinesUpdated() == 0 && updated > 0) er.setLinesUpdated(updated);
     }
 
     private void collectResultRows(Trans trans, ExecResult er) {

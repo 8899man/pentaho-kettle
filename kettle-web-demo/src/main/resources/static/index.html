@@ -865,7 +865,17 @@ $('metaRows').onclick=async e=>{
       }else toast('打开失败：'+d.message,'err');
     }catch(err){toast('无法连接 API','err');}
   }else if(e.target.classList.contains('act-ktr')){
-    window.open(API_BASE+'/api/meta/'+encodeURIComponent(id)+'/ktr','_blank');
+    try{
+      // 用 fetch + blob 下载，确保鉴权开启时也能携带 X-API-Key（window.open 无法带请求头）
+      const resp=await fetch(API_BASE+'/api/meta/'+encodeURIComponent(id)+'/ktr',{headers:authHeaders()});
+      if(!resp.ok){toast('下载失败：HTTP '+resp.status,'err');return;}
+      const blob=await resp.blob();
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');
+      a.href=url;a.download=(state.name||'transformation')+'.ktr';
+      document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+      toast('已下载 .ktr','ok');
+    }catch(err){toast('下载失败：'+(err.message||err),'err');}
   }else if(e.target.classList.contains('act-del')){
     if(!confirm('确定删除该转换？'))return;
     try{
