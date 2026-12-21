@@ -1,8 +1,10 @@
 package com.demo.kettle.api;
 
+import com.demo.kettle.api.ExecResult;
 import com.demo.kettle.builder.TransMetaBuilder;
 import com.demo.kettle.model.TransformationSpec;
 import com.demo.kettle.service.TransBuildService;
+import com.demo.kettle.service.TransExecService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,6 +19,7 @@ import java.util.Map;
  * Kettle Web 版核心 REST 接口。
  *
  * POST /api/trans/build  —— 前端画布 JSON -> .ktr XML
+ * POST /api/trans/execute —— 前端画布 JSON -> 用 Kettle 引擎执行 -> 状态/日志/结果
  * GET  /api/trans/steps   —— 返回支持的 step 类型，供前端渲染组件面板
  * GET  /api/trans/health  —— 健康检查
  */
@@ -27,9 +30,17 @@ public class TransController {
     @Autowired
     private TransBuildService buildService;
 
+    @Autowired
+    private TransExecService execService;
+
     @PostMapping("/build")
     public ApiResponse<BuildResult> build(@RequestBody TransformationSpec spec) {
         return ApiResponse.ok("转换构建成功", buildService.build(spec));
+    }
+
+    @PostMapping("/execute")
+    public ApiResponse<ExecResult> execute(@RequestBody TransformationSpec spec) {
+        return ApiResponse.ok("转换执行完成", execService.execute(spec));
     }
 
     @GetMapping("/steps")

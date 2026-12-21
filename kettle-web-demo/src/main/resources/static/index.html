@@ -26,6 +26,8 @@
   .btn:hover{background:#303048;border-color:#4a4a66}
   .btn.primary{background:var(--accent2);border-color:var(--accent2);color:#fff}
   .btn.primary:hover{background:#2f6fe0}
+  .btn.run{background:#2e7d5b;border-color:#2e7d5b;color:#fff}
+  .btn.run:hover{background:#256a4c}
   .btn:disabled{opacity:.45;cursor:not-allowed}
 
   /* 顶部工具栏 */
@@ -143,12 +145,23 @@
     position:absolute;left:0;right:0;bottom:0;height:0;background:var(--panel);
     border-top:1px solid var(--line);transition:height .2s;overflow:hidden;z-index:10;
   }
-  .console.open{height:210px}
-  .console-h{display:flex;align-items:center;padding:7px 14px;border-bottom:1px solid var(--line)}
+  .console.open{height:300px}
+  .console-h{display:flex;align-items:center;gap:6px;padding:7px 14px;border-bottom:1px solid var(--line)}
   .console-h b{font-size:11px;color:var(--muted)}
   .console-h .spacer{flex:1}
-  .console-b{padding:10px 14px;height:170px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.6;white-space:pre-wrap;word-break:break-all}
+  .console-tab{font-size:11px;padding:4px 10px;border-radius:5px;cursor:pointer;color:var(--muted);border:1px solid transparent}
+  .console-tab.active{color:var(--text);background:var(--panel2);border-color:var(--line)}
+  .console-b{padding:10px 14px;height:255px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.6;white-space:pre-wrap;word-break:break-all}
   .console-b .ok{color:var(--ok)} .console-b .err{color:var(--err)} .console-b .muted{color:var(--muted)}
+  .exec-stats{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px;font-family:inherit}
+  .exec-stats .stat{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 12px}
+  .exec-stats .stat b{display:block;font-size:16px;color:var(--accent)}
+  .exec-stats .stat span{font-size:10px;color:var(--muted)}
+  .exec-stats .stat.bad b{color:var(--err)}
+  table.result{width:100%;border-collapse:collapse;font-size:11px;font-family:ui-monospace,Menlo,monospace}
+  table.result th{text-align:left;padding:5px 8px;background:var(--panel2);border-bottom:1px solid var(--line);color:var(--accent);position:sticky;top:0}
+  table.result td{padding:4px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+  .hidden{display:none!important}
 
   /* 缩放控件 */
   .zoom{position:absolute;right:14px;bottom:14px;display:flex;gap:4px;z-index:5}
@@ -171,12 +184,14 @@
   <div class="sep"></div>
   <input id="transName" class="name-input" value="my_transformation" title="转换名称">
   <button class="btn" id="btnSample">加载示例</button>
+  <button class="btn" id="btnSampleRun">运行示例</button>
   <button class="btn" id="btnConn">🔗 连接管理</button>
   <div class="spacer"></div>
   <div class="api-badge"><span id="apiDot" class="dot"></span><span id="apiText">未连接</span></div>
   <button class="btn" id="btnImport">导入 JSON</button>
   <button class="btn" id="btnExport">导出 JSON</button>
   <button class="btn primary" id="btnBuild">⚡ 生成 .ktr</button>
+  <button class="btn run" id="btnRun">▶ 运行</button>
   <input type="file" id="fileInput" accept=".json" style="display:none">
 </header>
 
@@ -205,11 +220,18 @@
       <button id="zoomFit" title="适应">⤢</button>
     </div>
     <div class="console" id="console">
-      <div class="console-h"><b>输出</b><div class="spacer"></div>
+      <div class="console-h">
+        <b>控制台</b>
+        <div class="console-tab active" data-tab="log" id="tabLog">日志</div>
+        <div class="console-tab" data-tab="result" id="tabResult">结果</div>
+        <div class="console-tab" data-tab="output" id="tabOutput">输出</div>
+        <div class="spacer"></div>
         <button class="btn" id="btnDlXml" style="font-size:11px;padding:3px 8px" disabled>下载 .ktr</button>
         <button class="btn" id="btnConsoleClose" style="font-size:11px;padding:3px 8px">收起</button>
       </div>
-      <div class="console-b" id="consoleBody">就绪。</div>
+      <div class="console-b" id="consoleBody">就绪。点「▶ 运行」执行当前转换。</div>
+      <div class="console-b hidden" id="consoleResult">运行后在此显示结果数据。</div>
+      <div class="console-b hidden" id="consoleOutput">构建 .ktr 的输出信息。</div>
     </div>
   </div>
 
@@ -247,6 +269,14 @@ const API_BASE = (location.port === '8080')
 // 每种 step 的配置表单 schema（type 决定渲染方式）
 // 字段 type: text / number / textarea / bool / select-conn / str-array / field-array
 const SCHEMAS = {
+  RowGenerator: {
+    color:'#61afef', label:'生成记录', icon:'⊞', fields:[
+      {k:'limit', t:'text', label:'生成行数', def:'10'},
+      {k:'fields', t:'field-array', label:'字段定义（name/type/value）', def:[
+        {name:'id',type:'Integer',value:'1',length:'10',precision:'',format:''}
+      ]}
+    ]
+  },
   TableInput: {
     color:'#4a9eff', label:'表输入', icon:'▤', fields:[
       {k:'connection', t:'select-conn', label:'数据库连接'},
@@ -311,9 +341,20 @@ function toast(msg, kind=''){
   const t=$('toast'); t.textContent=msg; t.className='toast show '+kind;
   clearTimeout(t._t); t._t=setTimeout(()=>t.className='toast',2000);
 }
-function log(html){
-  const b=$('consoleBody'); b.innerHTML=html; $('console').classList.add('open');
+function log(html){ writePane('consoleBody', html, 'log'); }
+function logOutput(html){ writePane('consoleOutput', html, 'output'); }
+function writePane(paneId, html, tab){
+  $(paneId).innerHTML=html;
+  $('console').classList.add('open');
+  if(tab) switchTab(tab);
 }
+function switchTab(tab){
+  document.querySelectorAll('.console-tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===tab));
+  $('consoleBody').classList.toggle('hidden', tab!=='log');
+  $('consoleResult').classList.toggle('hidden', tab!=='result');
+  $('consoleOutput').classList.toggle('hidden', tab!=='output');
+}
+document.querySelectorAll('.console-tab').forEach(t=>t.addEventListener('click',()=>switchTab(t.dataset.tab)));
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function nodeById(id){return state.steps.find(s=>s.id===id);}
 function connOptions(){return state.connections.map(c=>c.name).filter(Boolean);}
@@ -506,11 +547,12 @@ function renderInspector(){
     }else if(f.t==='field-array'){
       const arr=Array.isArray(v)?v:[];
       h+=`<table class="subtable" data-fields="${f.k}"><thead><tr>
-        <th>字段名</th><th>类型</th><th>长度</th><th>精度</th><th>格式</th><th></th></tr></thead><tbody>`;
+        <th>字段名</th><th>类型</th><th>值</th><th>长度</th><th>精度</th><th>格式</th><th></th></tr></thead><tbody>`;
       arr.forEach((row,i)=>{
         h+=`<tr data-i="${i}">
           <td><input data-fk="name" value="${esc(row.name||'')}"></td>
           <td><select data-fk="type">${['String','Integer','Number','BigNumber','Date','Boolean','Binary'].map(t=>`<option ${row.type===t?'selected':''}>${t}</option>`).join('')}</select></td>
+          <td><input data-fk="value" value="${esc(row.value||'')}"></td>
           <td><input data-fk="length" value="${esc(row.length||'')}"></td>
           <td><input data-fk="precision" value="${esc(row.precision||'')}"></td>
           <td><input data-fk="format" value="${esc(row.format||'')}"></td>
@@ -542,7 +584,7 @@ function renderInspector(){
     btn.addEventListener('click',()=>{
       const k=btn.dataset.addfield;
       if(!Array.isArray(s.config[k]))s.config[k]=[];
-      s.config[k].push({name:'',type:'String',length:'',precision:'',format:''});
+      s.config[k].push({name:'',type:'String',value:'',length:'',precision:'',format:''});
       renderInspector();
     });
   });
@@ -639,13 +681,32 @@ $('btnSample').onclick=()=>{
   });
   toast('示例已加载','ok');
 };
+// 运行示例：内存数据源（RowGenerator → WriteToLog），无需数据库/文件即可执行
+$('btnSampleRun').onclick=()=>{
+  loadSpec({
+    name:'demo_memory_execute',
+    connections:[],
+    steps:[
+      {name:'生成3行测试数据',type:'RowGenerator',x:100,y:120,config:{limit:'3',
+        fields:[
+          {name:'id',type:'Integer',value:'1',length:'10'},
+          {name:'user_name',type:'String',value:'alice',length:'50'},
+          {name:'score',type:'Number',value:'95.5',length:'10',precision:'2'}
+        ]}},
+      {name:'输出到日志',type:'WriteToLog',x:380,y:120,config:{fields:['id','user_name','score']}}
+    ],
+    hops:[{from:'生成3行测试数据',to:'输出到日志'}]
+  });
+  toast('运行示例已加载，点「▶ 运行」执行','ok');
+  $('btnRun').click();
+};
 
 // ============ 生成 ktr ============
 $('btnBuild').onclick=async()=>{
   const spec=buildSpec();
   if(!spec.steps.length){toast('画布为空，请先添加步骤','err');return;}
   const btn=$('btnBuild');btn.disabled=true;btn.textContent='构建中…';
-  log('<span class="muted">正在调用 '+esc(API_BASE)+'/api/trans/build …</span>');
+  logOutput('<span class="muted">正在调用 '+esc(API_BASE)+'/api/trans/build …</span>');
   try{
     const resp=await fetch(API_BASE+'/api/trans/build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spec)});
     const d=await resp.json();
@@ -653,17 +714,17 @@ $('btnBuild').onclick=async()=>{
       const x=d.data||{};
       state.lastXml=x.xml||null;
       $('btnDlXml').disabled=!state.lastXml;
-      log(`<span class="ok">✓ 构建成功</span>\n`+
+      logOutput(`<span class="ok">✓ 构建成功</span>\n`+
           `名称: ${esc(x.name)}\n步骤数: ${esc(x.stepCount)}  连线数: ${esc(x.hopCount)}\n`+
           `落盘: ${esc(x.savedPath||'（未落盘）')}\nXML 长度: ${(x.xml||'').length} 字节\n\n`+
           `<span class="muted">--- XML 预览（前 1200 字符）---</span>\n${esc((x.xml||'').slice(0,1200))}`);
       toast('生成成功','ok');
     }else{
-      log(`<span class="err">✗ 构建失败</span> HTTP ${resp.status}\n${esc(d.message)}`);
+      logOutput(`<span class="err">✗ 构建失败</span> HTTP ${resp.status}\n${esc(d.message)}`);
       toast('构建失败：'+d.message,'err');
     }
   }catch(err){
-    log(`<span class="err">✗ 请求失败</span>\n${esc(err.message)}\n\n<span class="muted">请确认 REST API 已启动：./build-api.sh</span>`);
+    logOutput(`<span class="err">✗ 请求失败</span>\n${esc(err.message)}\n\n<span class="muted">请确认 REST API 已启动：./build-api.sh</span>`);
     toast('无法连接 API','err');
   }finally{btn.disabled=false;btn.textContent='⚡ 生成 .ktr';}
 };
@@ -674,6 +735,59 @@ $('btnDlXml').onclick=()=>{
   a.download=state.name+'.ktr';a.click();URL.revokeObjectURL(a.href);
 };
 $('btnConsoleClose').onclick=()=>$('console').classList.remove('open');
+
+// ============ 运行转换 ============
+function renderExecLog(x){
+  const ok=x.success;
+  const stats=`<div class="exec-stats">
+    <div class="stat ${ok?'':'bad'}"><b>${ok?'成功':'失败'}</b><span>执行状态</span></div>
+    <div class="stat"><b>${esc(x.errors)}</b><span>错误数</span></div>
+    <div class="stat"><b>${esc(x.linesRead)}</b><span>读取行</span></div>
+    <div class="stat"><b>${esc(x.linesWritten)}</b><span>写入行</span></div>
+    <div class="stat"><b>${esc(x.durationMs)}ms</b><span>耗时</span></div>
+  </div>`;
+  let body='';
+  if(x.error) body+=`<span class="err">错误: ${esc(x.error)}</span>\n`;
+  body+=(x.logs||[]).map(l=>{
+    const cls=l.indexOf('ERROR')>=0?'err':(l.indexOf('WARN')>=0?'muted':'');
+    return `<span class="${cls}">${esc(l)}</span>`;
+  }).join('\n');
+  writePane('consoleBody', stats+body, 'log');
+}
+function renderExecResult(x){
+  const cols=x.columns||[], rows=x.rows||[];
+  if(!cols.length||!rows.length){
+    writePane('consoleResult','<span class="muted">该转换未产出结果行（如末端是「写日志」）。\n结果统计与数据请见「日志」标签页。</span>','result');
+    return;
+  }
+  let h='<table class="result"><thead><tr>'+cols.map(c=>`<th>${esc(c)}</th>`).join('')+'</tr></thead><tbody>';
+  rows.forEach(r=>{h+='<tr>'+cols.map(c=>`<td>${esc(r[c])}</td>`).join('')+'</tr>';});
+  h+='</tbody></table>';
+  writePane('consoleResult',h,'result');
+}
+$('btnRun').onclick=async()=>{
+  const spec=buildSpec();
+  if(!spec.steps.length){toast('画布为空，请先添加步骤','err');return;}
+  const btn=$('btnRun');btn.disabled=true;btn.textContent='运行中…';
+  writePane('consoleBody','<span class="muted">正在执行转换 '+esc(spec.name)+' …</span>','log');
+  writePane('consoleResult','<span class="muted">执行中…</span>','result');
+  try{
+    const resp=await fetch(API_BASE+'/api/trans/execute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spec)});
+    const d=await resp.json();
+    if(d.success&&d.data){
+      const x=d.data;
+      renderExecLog(x);
+      renderExecResult(x);
+      toast(x.success?'✓ 执行成功':'✗ 执行失败',x.success?'ok':'err');
+    }else{
+      writePane('consoleBody',`<span class="err">✗ 请求失败</span> HTTP ${resp.status}\n${esc(d.message)}`,'log');
+      toast('执行失败：'+d.message,'err');
+    }
+  }catch(err){
+    writePane('consoleBody',`<span class="err">✗ 无法连接 API</span>\n${esc(err.message)}\n\n<span class="muted">请先启动：./build-api.sh</span>`,'log');
+    toast('无法连接 API','err');
+  }finally{btn.disabled=false;btn.textContent='▶ 运行';}
+};
 
 // ============ 缩放 ============
 function applyZoom(){
@@ -707,7 +821,7 @@ async function init(){
     }catch(e){state.supported=FALLBACK_STEPS;}
   }else state.supported=FALLBACK_STEPS;
   renderPalette();renderNodes();renderInspector();renderConnRows();
-  if(!ok)log('<span class="err">API 未连接</span> — 画布仍可编辑并导出 JSON。生成 .ktr 前请先启动后端：<span class="muted">./build-api.sh</span>');
+  if(!ok)log('<span class="err">API 未连接</span> — 画布仍可编辑并导出 JSON。生成 .ktr / 运行前请先启动后端：<span class="muted">./build-api.sh</span>');
 }
 init();
 </script>

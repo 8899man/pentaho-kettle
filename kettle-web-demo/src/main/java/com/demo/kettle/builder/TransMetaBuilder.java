@@ -8,6 +8,7 @@ import org.pentaho.di.trans.TransMeta;
 import org.pentaho.di.trans.step.StepMeta;
 import org.pentaho.di.trans.step.StepMetaInterface;
 import org.pentaho.di.trans.steps.csvinput.CsvInputMeta;
+import org.pentaho.di.trans.steps.rowgenerator.RowGeneratorMeta;
 import org.pentaho.di.trans.steps.selectvalues.SelectValuesMeta;
 import org.pentaho.di.trans.steps.tableinput.TableInputMeta;
 import org.pentaho.di.trans.steps.tableoutput.TableOutputMeta;
@@ -31,6 +32,7 @@ public class TransMetaBuilder {
     /** 支持的 step 类型 -> 人类可读说明，前端画布据此渲染可选组件 */
     public static final Map<String, String> SUPPORTED_STEPS = new LinkedHashMap<>();
     static {
+        SUPPORTED_STEPS.put("RowGenerator", "生成记录：内存数据源，无需外部依赖即可演示/测试");
         SUPPORTED_STEPS.put("TableInput", "表输入：从数据库执行 SQL 读取数据");
         SUPPORTED_STEPS.put("CsvInput", "CSV 输入：从 CSV 文件读取数据（可配置分隔符/编码/字段）");
         SUPPORTED_STEPS.put("SelectValues", "字段选择：选择/重命名字段");
@@ -95,6 +97,39 @@ public class TransMetaBuilder {
     private StepMetaInterface buildStep(TransformationSpec.StepSpec s, Map<String, DatabaseMeta> dbMap) {
         Map<String, Object> cfg = s.getConfig() == null ? new LinkedHashMap<>() : s.getConfig();
         switch (s.getType()) {
+            case "RowGenerator": {
+                RowGeneratorMeta meta = new RowGeneratorMeta();
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> fields = (List<Map<String, Object>>) cfg.get("fields");
+                if (fields == null || fields.isEmpty()) {
+                    throw new IllegalArgumentException("RowGenerator [" + s.getName() + "] 缺少 fields 配置");
+                }
+                meta.allocate(fields.size());
+                String[] names = new String[fields.size()];
+                String[] types = new String[fields.size()];
+                String[] formats = new String[fields.size()];
+                String[] values = new String[fields.size()];
+                int[] lengths = new int[fields.size()];
+                int[] precisions = new int[fields.size()];
+                for (int i = 0; i < fields.size(); i++) {
+                    Map<String, Object> f = fields.get(i);
+                    names[i] = str(f.get("name"));
+                    types[i] = typeName(str(f.get("type")));
+                    formats[i] = str(f.get("format"));
+                    values[i] = str(f.get("value"));
+                    lengths[i] = intOf(f.get("length"), -1);
+                    precisions[i] = intOf(f.get("precision"), -1);
+                }
+                meta.setFieldName(names);
+                meta.setFieldType(types);
+                meta.setFieldFormat(formats);
+                meta.setValue(values);
+                meta.setFieldLength(lengths);
+                meta.setFieldPrecision(precisions);
+                meta.setRowLimit(str(cfg.get("limit")));
+                meta.setNeverEnding(false);
+                return meta;
+            }
             case "TableInput": {
                 TableInputMeta meta = new TableInputMeta();
                 String conn = str(cfg.get("connection"));
@@ -258,6 +293,24 @@ public class TransMetaBuilder {
                 return 8;
             default:
                 return 2;
+        }
+    }
+
+    /**
+     * 输入的类型名 -> Kettle 规范类型描述名（供 RowGeneratorMeta.setFieldType 使用）。
+     * 同样用内置映射，避免依赖 ValueMetaFactory 的插件注册状态。
+     */
+    private String typeName(String name) {
+        int t = valueType(name);
+        switch (t) {
+            case 1: return "Number";
+            case 2: return "String";
+            case 3: return "Date";
+            case 4: return "Boolean";
+            case 5: return "Integer";
+            case 6: return "BigNumber";
+            case 8: return "Binary";
+            default: return "String";
         }
     }
 }

@@ -6,10 +6,11 @@
 浏览器画布产出 JSON  →  后端翻译成 Kettle TransMeta  →  生成可被 Spoon/Carte 执行的 .ktr
 ```
 
-已完成三件事：
+已完成四件事：
 1. **命令行 Demo**：`KettleJsonDemo` 读 JSON → 生成 `.ktr` → 回读验证
 2. **Spring Boot REST API**：把翻译器封装成 HTTP 服务，前端可直接调用
 3. **前端画布原型**：单文件 HTML 可视化设计器，拖拽编排 → 调用 API → 生成/下载 `.ktr`
+4. **执行引擎接入**：画布可直接运行转换，实时看到状态、统计、日志与结果数据（本地 Kettle `Trans` API，零额外服务）
 
 ## 目录结构
 
@@ -23,16 +24,19 @@ kettle-web-demo/
 │   │   ├── TransController.java
 │   │   ├── ApiResponse.java
 │   │   ├── BuildResult.java
+│   │   ├── ExecResult.java          # 执行结果 DTO：状态/统计/日志/结果行
 │   │   ├── GlobalExceptionHandler.java
 │   │   └── WebConfig.java           # CORS：允许 file:// 直开画布时跨域调 API
 │   ├── service/TransBuildService.java # 服务层：构建 + 可选落盘
+│   ├── service/TransExecService.java  # 服务层：Kettle Trans API 执行 + 日志/结果收集
 │   ├── model/TransformationSpec.java # 前端 JSON 对应的纯数据模型（与 Kettle 解耦）
 │   └── builder/TransMetaBuilder.java # 核心翻译器：JSON -> Kettle TransMeta
 ├── src/main/resources/
 │   ├── application.properties
 │   ├── static/index.html            # 前端画布原型（零外部依赖，单文件）
 │   ├── demo-transformation.json     # 示例1：TableInput → SelectValues → WriteToLog
-│   └── demo-csv-to-table.json       # 示例2：CsvInput → SelectValues → TableOutput
+│   ├── demo-csv-to-table.json       # 示例2：CsvInput → SelectValues → TableOutput
+│   └── demo-execute.json            # 示例3：RowGenerator → WriteToLog（可直接运行，无需外部依赖）
 ├── build-api.sh                     # 构建并启动 REST API
 ├── build-and-run.sh                 # 构建并运行命令行 Demo
 └── output/                          # 生成的 .ktr
@@ -57,9 +61,15 @@ kettle-web-demo/
 - **连接管理**：可视化维护数据库连接（名称/类型/主机/端口/库/用户）
 - **导入导出**：画布 ↔ JSON 双向转换，导出的 JSON 即 `POST /api/trans/build` 的请求体
 - **生成 ktr**：点「⚡ 生成 .ktr」调用后端，控制台显示结果并可下载 `.ktr`
+- **运行转换**：点「▶ 运行」直接执行当前转换，控制台分「日志/结果/输出」三栏展示状态、行数统计、逐步日志与结果数据表格
+- **运行示例**：点「运行示例」一键加载内存数据源转换（RowGenerator → WriteToLog）并自动执行，无需任何数据库/文件即可体验完整链路
 - **画布操作**：节点/连线选中后按 Delete 删除；右下角缩放/复位；空白处拖动平移
 
 原型为零外部依赖的单文件 HTML（原生 JS + SVG），不依赖 React Flow / CDN。
+
+### 执行引擎说明
+
+执行走**本地 Kettle `Trans` Java API**（服务内已嵌引擎，无需单独启动 Carte 服务）：`TransMeta → new Trans() → execute() → waitUntilFinished()`，同步返回。日志通过 `KettleLogStore` 按执行通道捕获；行数统计优先取 `Result`，为 0 时从日志的「完成处理」行解析兜底。演示场景用 `RowGenerator`（内存数据源）避免依赖真实数据库/文件。
 
 ## 二、启动 REST API（推荐）
 
@@ -75,6 +85,7 @@ export KETTLE_HOME=/path/to/data-integration   # 可选
 | `GET` | `/api/trans/health` | 健康检查 |
 | `GET` | `/api/trans/steps` | 返回支持的 step 类型（供前端渲染组件面板） |
 | `POST` | `/api/trans/build` | 前端 JSON → 生成 `.ktr`，返回 XML + 元数据 |
+| `POST` | `/api/trans/execute` | 前端 JSON → 用 Kettle 引擎执行，返回状态/统计/日志/结果行 |
 
 调用示例：
 
@@ -163,6 +174,7 @@ curl -X POST http://localhost:8080/api/trans/build \
 
 | type | 说明 | config 字段 |
 |---|---|---|
+| `RowGenerator` | 生成记录（内存数据源） | `limit`, `fields:[{name,type,value,length,precision,format}]` |
 | `TableInput` | 表输入 | `connection`, `sql` |
 | `CsvInput` | CSV 输入 | `filename`, `delimiter`, `enclosure`, `header`, `encoding`, `fields:[{name,type,length,precision,format}]` |
 | `SelectValues` | 字段选择 | `fields: []` |
@@ -185,9 +197,15 @@ curl -X POST http://localhost:8080/api/trans/build \
 3. 在 `SUPPORTED_STEPS` 里登记，供前端查询可用组件
 4. 前端为每个 type 提供对应的动态配置表单
 
-## 下一步（接入 Web 版）
+## 演进路线
 
-1. 前端画布（React Flow / AntV X6）输出上述 JSON 协议，调用 `POST /api/trans/build`
-2. 生成的 `.ktr` 交给 Carte 的 `/kettle/executeTrans` 执行
-3. 增加作业（`.kjb`）支持与更多 step
-4. 加权限、多租户、审计（放在 Spring Boot 服务层）
+已完成：
+- ✅ 前端画布输出 JSON 协议，调用 `POST /api/trans/build` 生成 `.ktr`
+- ✅ 执行引擎接入：`POST /api/trans/execute` 本地执行，画布展示日志/结果
+
+待办：
+1. 元数据持久化：转换/连接存库，支持列出、打开、重命名（刷新不丢失）
+2. 扩展更多 step（CsvOutput、FilterRows、ExcelInput 等）
+3. 增加作业（`.kjb`）支持：串联多个转换 + 条件分支
+4. 异步执行 + 进度轮询（长转换场景，当前为同步执行）
+5. 权限、多租户、审计（放在 Spring Boot 服务层）
