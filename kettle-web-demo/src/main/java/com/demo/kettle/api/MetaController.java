@@ -2,6 +2,7 @@ package com.demo.kettle.api;
 
 import com.demo.kettle.model.MetaRecord;
 import com.demo.kettle.model.TransformationSpec;
+import com.demo.kettle.security.TenantContext;
 import com.demo.kettle.service.MetadataStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -35,6 +36,10 @@ public class MetaController {
     private MetadataStore store;
 
     private String tenant(String header) {
+        // 优先用拦截器写入的租户上下文（token 绑定的租户优先级最高，防伪造头）；
+        // 未设置时回退到请求头（兼容无拦截器的单元测试场景）。
+        String ctx = TenantContext.get();
+        if (ctx != null && !TenantContext.DEFAULT_TENANT.equals(ctx)) return ctx;
         return (header == null || header.trim().isEmpty()) ? "default" : header;
     }
 

@@ -70,5 +70,6 @@ cd "$KETTLE_HOME"
 exec java \
   -Dkettle.web.output-dir="$PROJECT_DIR/output/api" \
   -Dkettle.web.meta-dir="$PROJECT_DIR/output/metadata" \
+  -Dkettle.web.audit-dir="$PROJECT_DIR/output/audit" \
   -Dserver.port=8080 \
   -cp "$FULL_CP" com.demo.kettle.KettleWebApiApplication

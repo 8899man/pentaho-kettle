@@ -1,7 +1,10 @@
 package com.demo.kettle.api;
 
+import com.demo.kettle.security.ApiInterceptor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
@@ -13,6 +16,17 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  */
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
+
+    @Autowired
+    private ApiInterceptor apiInterceptor;
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        // 鉴权 + 租户上下文 + 审计：覆盖所有 API，排除预检请求
+        registry.addInterceptor(apiInterceptor)
+                .addPathPatterns("/api/**")
+                .excludePathPatterns();
+    }
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {

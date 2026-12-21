@@ -15,6 +15,7 @@
 6. **step 扩展**：从 6 类扩展到 10 类，新增 CsvOutput、FilterRows、SortRows、ExcelInput，覆盖过滤/排序/文件输出/Excel 场景
 7. **作业（.kjb）支持**：把作业 JSON 翻译成 Kettle JobMeta，支持串联转换与条件分支，生成可被 Spoon 打开的 `.kjb`
 8. **异步执行 + 进度轮询**：提交执行立即返回 executionId，后台线程池执行并滚动采集日志与阶段进度，前端轮询展示，长转换不阻塞
+9. **权限 / 多租户 / 审计**：API Key 鉴权（可配置开关）、token 绑定租户防伪造、ThreadLocal 租户上下文、按租户分文件的审计日志
 
 ## 目录结构
 
@@ -43,7 +44,11 @@ kettle-web-demo/
 │   ├── service/JobBuildService.java   # 服务层：作业构建 + 可选落盘
 │   ├── service/AsyncExecManager.java  # 服务层：异步执行 + 进度/日志采集
 │   ├── api/ExecStatus.java            # 异步执行状态 DTO
-│   └── api/JobController.java         # REST：作业构建 / 作业项列表
+│   ├── api/JobController.java         # REST：作业构建 / 作业项列表
+│   └── security/                      # 鉴权 / 多租户 / 审计
+│       ├── ApiInterceptor.java        # 拦截器：API Key 鉴权 + 租户上下文 + 审计
+│       ├── TenantContext.java          # ThreadLocal 租户上下文
+│       └── AuditService.java          # 审计日志（按租户分文件）
 ├── src/main/resources/
 │   ├── application.properties
 │   ├── static/index.html            # 前端画布原型（零外部依赖，单文件）
@@ -121,6 +126,35 @@ kettle-web-demo/
 
 示例文件：`demo-job.json`（串联）、`demo-job-branch.json`（含 true/false 分支）。构建用 `JobMeta` 原生 API，`getXML()` 输出的 `.kjb` 可被 Spoon 直接打开。当前版本聚焦 `.kjb` **生成**；作业**执行**需在完整 Kettle 环境用 Kitchen 运行（本 Demo 的降级初始化未加载 OSGI，且作业执行依赖真实 `.ktr` 路径）。
 
+## 权限、多租户与审计
+
+在服务层用 `ApiInterceptor` 统一处理三件事，配置在 `application.properties`：
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `kettle.web.auth-enabled` | `false` | API Key 鉴权开关，Demo 默认关闭便于开箱；生产置 `true` |
+| `kettle.web.api-tokens` | `demo-key:default` | 逗号分隔 token，格式 `token` 或 `token:tenant`；带 `:tenant` 的 token 绑定租户 |
+| `kettle.web.audit-enabled` | `true` | 审计日志开关 |
+| `kettle.web.audit-dir` | `output/audit` | 审计日志目录，按租户分文件 `{tenant}.log` |
+
+- **鉴权**：开启后所有 `/api/**` 必须在 `X-API-Key` 头携带有效 token，否则 401。前端顶部有「API Key」「租户」输入框，会自动注入到所有请求头。
+- **多租户**：租户通过 `X-Tenant-Id` 头传递（缺省 `default`），但 **token 绑定的租户优先级更高** —— 拦截器把租户写入 `TenantContext`，服务层据此隔离元数据仓库（`output/metadata/{tenant}/`）与审计日志，客户端无法伪造租户越权。
+- **审计**：每次 API 调用追加一条记录到 `output/audit/{tenant}.log`，含时间/租户/主体/方法/路径/HTTP 状态/耗时。
+
+鉴权开启示例：
+
+```bash
+# 启动时开启鉴权，定义两个 token（demo-key 绑定 default，teamA-key 绑定 teamA）
+java -Dkettle.web.auth-enabled=true \
+     -Dkettle.web.api-tokens='demo-key:default,teamA-key:teamA' \
+     ... -cp "$CP" com.demo.kettle.KettleWebApiApplication
+
+curl -H 'X-API-Key: demo-key' http://localhost:8080/api/meta/list     # 200
+curl http://localhost:8080/api/meta/list                              # 401
+```
+
+> 注：鉴权开启时，前端「下载 .ktr」用的是 `window.open`（无法自定义请求头）会 401，需用 `curl -H 'X-API-Key: ...'` 下载。
+
 ## 二、启动 REST API（推荐）
 
 ```bash
@@ -178,7 +212,7 @@ curl -X POST http://localhost:8080/api/trans/build \
 
 参数错误（如不支持的 step）返回 HTTP 400 + `success:false`；引擎内部错误返回 500。
 
-配置（`application.properties`）：`kettle.web.save-to-disk` 控制是否落盘，`kettle.web.output-dir` 指定目录，`kettle.web.meta-dir` 指定元数据仓库根目录（默认 `output/metadata`，按 `X-Tenant-Id` 请求头分租户子目录，缺省 `default`）。首次启动自动导入 3 个内置示例到 default 租户。
+配置（`application.properties`）：`kettle.web.save-to-disk` 控制是否落盘，`kettle.web.output-dir` 指定目录，`kettle.web.meta-dir` 指定元数据仓库根目录（默认 `output/metadata`，按租户分目录，缺省 `default`）。首次启动自动导入 3 个内置示例到 default 租户。鉴权/审计相关配置见「权限、多租户与审计」章节。
 
 ## 三、运行命令行 Demo
 
@@ -280,4 +314,4 @@ curl -X POST http://localhost:8080/api/trans/build \
 2. ~~扩展更多 step~~ ✅ 已完成：CsvOutput、FilterRows、SortRows、ExcelInput（共 10 类）
 3. ~~增加作业（`.kjb`）支持~~ ✅ 已完成：串联转换 + true/false 条件分支，生成合法 `.kjb`
 4. ~~异步执行 + 进度轮询~~ ✅ 已完成：线程池异步提交 + 进度/滚动日志轮询，前端异步运行按钮
-5. 权限、多租户、审计（放在 Spring Boot 服务层）
+5. ~~权限、多租户、审计~~ ✅ 已完成：API Key 鉴权 + token 绑定租户 + 审计日志

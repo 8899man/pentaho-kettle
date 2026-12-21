@@ -1,3 +1,5 @@
 target/
 *.class
 output/api/
+output/audit/
+output/metadata/

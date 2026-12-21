@@ -194,6 +194,8 @@
   <button class="btn" id="btnOpen">📂 打开</button>
   <button class="btn" id="btnJob">🗂 作业</button>
   <div class="spacer"></div>
+  <input id="apiKey" class="name-input" style="width:110px" placeholder="API Key（可选）" title="鉴权开启时填写，如 demo-key">
+  <input id="tenantId" class="name-input" style="width:80px" value="default" title="租户 id（X-Tenant-Id）">
   <div class="api-badge"><span id="apiDot" class="dot"></span><span id="apiText">未连接</span></div>
   <button class="btn" id="btnImport">导入 JSON</button>
   <button class="btn" id="btnExport">导出 JSON</button>
@@ -800,8 +802,19 @@ $('fileInput').onchange=e=>{
   r.readAsText(f);
 };
 
+// ============ 鉴权/租户请求头（统一注入） ============
+function authHeaders(extra){
+  const h=Object.assign({},extra||{});
+  const key=($('apiKey').value||'').trim();
+  const tenant=($('tenantId').value||'').trim()||'default';
+  if(key)h['X-API-Key']=key;
+  h['X-Tenant-Id']=tenant;
+  return h;
+}
+function jsonHeaders(){return authHeaders({'Content-Type':'application/json'});}
+
 // ============ 元数据仓库：保存 / 打开 / 列表 ============
-function metaHeaders(){return {'Content-Type':'application/json','X-Tenant-Id':state.tenant};}
+function metaHeaders(){return jsonHeaders();}
 $('btnSave').onclick=async()=>{
   const spec=buildSpec();
   if(!spec.steps.length){toast('画布为空，请先添加步骤','err');return;}
@@ -901,7 +914,7 @@ $('jobBuildBtn').onclick=async()=>{
   const btn=$('jobBuildBtn');btn.disabled=true;btn.textContent='构建中…';
   $('jobResult').textContent='正在调用 '+API_BASE+'/api/job/build …';
   try{
-    const resp=await fetch(API_BASE+'/api/job/build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spec)});
+    const resp=await fetch(API_BASE+'/api/job/build',{method:'POST',headers:jsonHeaders(),body:JSON.stringify(spec)});
     const d=await resp.json();
     if(d.success&&d.data){
       jobXml=d.data.xml;
@@ -962,7 +975,7 @@ $('btnBuild').onclick=async()=>{
   const btn=$('btnBuild');btn.disabled=true;btn.textContent='构建中…';
   logOutput('<span class="muted">正在调用 '+esc(API_BASE)+'/api/trans/build …</span>');
   try{
-    const resp=await fetch(API_BASE+'/api/trans/build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spec)});
+    const resp=await fetch(API_BASE+'/api/trans/build',{method:'POST',headers:jsonHeaders(),body:JSON.stringify(spec)});
     const d=await resp.json();
     if(d.success){
       const x=d.data||{};
@@ -1026,7 +1039,7 @@ $('btnRun').onclick=async()=>{
   writePane('consoleBody','<span class="muted">正在执行转换 '+esc(spec.name)+' …</span>','log');
   writePane('consoleResult','<span class="muted">执行中…</span>','result');
   try{
-    const resp=await fetch(API_BASE+'/api/trans/execute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spec)});
+    const resp=await fetch(API_BASE+'/api/trans/execute',{method:'POST',headers:jsonHeaders(),body:JSON.stringify(spec)});
     const d=await resp.json();
     if(d.success&&d.data){
       const x=d.data;
@@ -1051,7 +1064,7 @@ $('btnRunAsync').onclick=async()=>{
   writePane('consoleBody','<span class="muted">正在提交异步执行 …</span>','log');
   writePane('consoleResult','<span class="muted">执行中…</span>','result');
   try{
-    const resp=await fetch(API_BASE+'/api/trans/execute-async',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(spec)});
+    const resp=await fetch(API_BASE+'/api/trans/execute-async',{method:'POST',headers:jsonHeaders(),body:JSON.stringify(spec)});
     const d=await resp.json();
     if(!d.success||!d.data){writePane('consoleBody','<span class="err">提交失败</span> '+esc(d.message),'log');toast('提交失败','err');btn.disabled=false;btn.textContent='▶ 异步运行';return;}
     const id=d.data.id;
@@ -1059,7 +1072,7 @@ $('btnRunAsync').onclick=async()=>{
     let lastLogs=0;
     while(true){
       await new Promise(r=>setTimeout(r,400));
-      const s=await(await fetch(API_BASE+'/api/trans/execution/'+encodeURIComponent(id))).json();
+      const s=await(await fetch(API_BASE+'/api/trans/execution/'+encodeURIComponent(id),{headers:authHeaders()})).json();
       if(!s.success){writePane('consoleBody','<span class="err">轮询失败</span> '+esc(s.message),'log');break;}
       const x=s.data;
       // 进度 + 已完成状态
@@ -1095,7 +1108,7 @@ $('zoomFit').onclick=()=>{state.zoom=1;canvas.style.transform='translate(0,0) sc
 // ============ API 状态检查 ============
 async function checkApi(){
   try{
-    const r=await fetch(API_BASE+'/api/trans/health',{signal:AbortSignal.timeout?AbortSignal.timeout(3000):undefined});
+    const r=await fetch(API_BASE+'/api/trans/health',{headers:authHeaders(),signal:AbortSignal.timeout?AbortSignal.timeout(3000):undefined});
     if(!r.ok)throw 0;
     const d=await r.json();
     $('apiDot').className='dot on';$('apiText').textContent='API 已连接';
@@ -1108,7 +1121,7 @@ async function init(){
   const ok=await checkApi();
   if(ok){
     try{
-      const r=await fetch(API_BASE+'/api/trans/steps');const d=await r.json();
+      const r=await fetch(API_BASE+'/api/trans/steps',{headers:authHeaders()});const d=await r.json();
       state.supported=(d&&d.success)?d.data:FALLBACK_STEPS;
     }catch(e){state.supported=FALLBACK_STEPS;}
   }else state.supported=FALLBACK_STEPS;
